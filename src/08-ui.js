@@ -38,13 +38,17 @@ function setSpeedShape(c, shape, keep) {
 async function importFiles(files, role) {
   if (!files.length) return;
   const before = snapshot(), wasEmpty = !P.clips.length;
-  let added = 0, firstVisual = null;
+  let added = 0, relinked = 0, firstVisual = null;
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     UI.busy(`Adding ${i + 1} of ${files.length}\n${f.name}`);
     try {
       const kind = role === 'music' || role === 'library-audio' ? 'audio' : kindOfFile(f);
-      const meta = await addAsset(f, f.name.replace(/\.[^.]+$/, ''), kind);
+      const base = f.name.replace(/\.[^.]+$/, '');
+      /* a file that went missing from storage: picking it again reconnects its clips */
+      const lost = Object.values(P.assets).find((a) => !MEDIA.has(a.id) && a.kind === kind && a.name === base);
+      if (lost) { await loadRuntime(lost, f); await keepMedia(lost, f); relinked++; continue; }
+      const meta = await addAsset(f, base, kind);
       if (role === 'library' || role === 'library-audio') { /* montage picks these up */ }
       else if (kind === 'audio') addAudioClip(meta);
       else if (role === 'overlay') addOverlayClip(meta);
@@ -54,10 +58,12 @@ async function importFiles(files, role) {
     } catch (err) { UI.toast(`${f.name}: ${err.message || 'could not be opened'}`); }
   }
   UI.busy(null);
+  if (relinked) { UI.toast(`Reconnected ${relinked} missing ${relinked === 1 ? 'file' : 'files'}`); changed(); }
   if (!added) return;
-  hist.undo.push(before); hist.redo.length = 0;
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (wasEmpty && firstVisual && !role.startsWith('library')) P.aspect = firstVisual.width > firstVisual.height ? '16:9' : firstVisual.width < firstVisual.height ? '9:16' : '1:1';
   P.demo = false;
+  if (snapshot() !== before) pushHistory(before);
   changed();
 }
 
@@ -82,7 +88,18 @@ const UI = {
     $('btnExport').onclick = () => Modals.export();
     $('sheetClose').onclick = () => this.closePanel();
     $('modalClose').onclick = () => Modals.close();
-    $('btnOwn').onclick = () => { startEmpty(); this.pick('fileMedia', 'main'); };
+    $('btnOwn').onclick = () => {
+      /* the demo may have been edited: ask once before throwing that away */
+      const b = $('btnOwn');
+      if (hist.undo.length && !b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to replace demo'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Use my clips'; }, 4000); return; }
+      delete b.dataset.armed; b.textContent = 'Use my clips';
+      startEmpty(); this.pick('fileMedia', 'main');
+    };
+    $('saveAct').onclick = () => {
+      if (Saver.off === 'tab') location.reload();
+      else if (Saver.problem) Saver.now();
+      else { Saver.media = ''; this.saveState(); }
+    };
     $('btnEmptyAdd').onclick = () => this.pick('fileMedia', 'main');
     for (const id of ['fileMedia', 'fileAudio']) $(id).onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; importFiles(files, this.role); };
     $('fileLut').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importLut(f); };
@@ -112,6 +129,16 @@ const UI = {
       if (t) { Player.r.gl.deleteTexture(t.tex); Player.r.texs.delete('text:' + id); }
     }
     Player.dirty = true;
+  },
+
+  /* shown whenever something is not being kept */
+  saveState() {
+    const tab = Saver.off === 'tab', off = Saver.off === 'nostore';
+    const msg = tab ? 'Cutroom is open somewhere else, so this copy stopped saving.' : off ? 'Not saving: storage isn’t available. Export before you close.' : Saver.problem || Saver.media;
+    $('saveBanner').hidden = !msg;
+    $('saveMsg').textContent = msg;
+    $('saveAct').textContent = tab ? 'Use this one' : Saver.problem ? 'Retry' : 'OK';
+    $('saveAct').hidden = off;
   },
 
   /* ----- timeline drawing ----- */
@@ -356,7 +383,7 @@ const UI = {
       $('tc').replaceChildren(fmtTime(c.dur), h('span', null, ' clip length'));
     }, () => {
       this.gesture = null; content.classList.remove('busy'); Player.preview = null; this.noClick = performance.now();
-      if (snapshot() !== before) { hist.undo.push(before); hist.redo.length = 0; }
+      if (snapshot() !== before) pushHistory(before);
       Player.t = clamp(tl.scrollLeft / this.pps, 0, projectDuration());
       changed();
     });
@@ -446,7 +473,7 @@ const UI = {
         if (trackOf(c).main && P.ripple) splitClip(c, t); else still.trackId = freeTrack('video', t, 1.5);
         P.clips.push(still); packMain(); this.sel = still.id;
       });
-    } catch (e) { this.toast('Could not grab that frame'); }
+    } catch (e) { this.toast(e.message || 'Could not grab that frame'); }
     if (v) { v.removeAttribute('src'); v.load(); v.remove(); }
     this.busy(null);
   },

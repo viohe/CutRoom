@@ -198,11 +198,15 @@ class Renderer {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: true });
     if (!gl) throw new Error('This browser does not support WebGL 2');
     this.gl = gl; this.canvas = canvas; this.progs = new Map(); this.texs = new Map(); this.fbos = new Map(); this.texts = new Map(); this.w = 0; this.h = 0;
-    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    this.setup();
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.texs.clear(); this.fbos.clear(); this.w = 0; this.setup(); if (this === Player.r) Player.reinit(); });
+  }
+  /* state the graphics context forgets when iOS takes it away */
+  setup() {
+    const gl = this.gl, b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
-    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.texs.clear(); this.fbos.clear(); this.w = 0; Player.reinit(); });
   }
   size(w, h) {
     if (w === this.w && h === this.h) return;

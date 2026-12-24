@@ -33,7 +33,8 @@ svg.fill{fill:currentColor}
 .stage{grid-area:stage;position:relative;background:var(--stage);min-height:0;overflow:hidden}
 #view{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;touch-action:none;display:block}
 .banner{position:absolute;left:8px;right:8px;top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(21,25,32,.9);border:1px solid var(--line);border-radius:10px;padding:5px 6px 5px 10px;font-size:13px;color:var(--muted);z-index:3}
-.banner button{padding:6px 9px;font-size:13px}
+.banner button{padding:6px 9px;font-size:13px;flex:0 0 auto}
+.banner.warn{top:auto;bottom:6px;border-color:var(--danger);color:var(--text);z-index:4}
 .hint{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;color:var(--muted);padding:16px}
 .transport{grid-area:transport;display:flex;align-items:center;gap:4px;padding-block:3px;background:var(--panel);border-block:1px solid var(--line);min-width:0}
 #tc{font:500 12px/1 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}

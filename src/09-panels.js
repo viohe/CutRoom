@@ -117,7 +117,8 @@ async function importLut(file) {
   try {
     const id = uid('l'), lut = parseCube(await file.text());
     LUTS.set(id, lut);
-    await Store.put('kv', 'lut:' + id, lut);
+    try { if (!Saver.off) await Store.put('kv', 'lut:' + id, lut); }
+    catch (e) { Saver.media = 'That colour table works now but couldn’t be stored, so import it again after you close Cutroom.'; UI.saveState(); }
     const c = clipById(UI.sel);
     if (!c) return;
     edit(() => { c.fx = c.fx.filter((f) => f.type !== 'lut'); const f = makeFx('lut'); f.lut = id; f.name = file.name.replace(/\.cube$/i, ''); c.fx.push(f); });
@@ -407,6 +408,7 @@ const PANELS = {
     b.append(heading('On this clip'));
     c.fx.forEach((f, i) => {
       const d = FX[f.type];
+      if (!d) return; // saved by a newer version
       const move = (dir) => edit(() => { c.fx.splice(i, 1); c.fx.splice(i + dir, 0, f); });
       const card = h('div', { class: 'fxcard' }, h('div', null, h('b', null, f.name || d.name),
         i > 0 ? btn('↑', () => move(-1)) : null, i < c.fx.length - 1 ? btn('↓', () => move(1)) : null,

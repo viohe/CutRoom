@@ -243,15 +243,21 @@ function freeTrack(kind, start, dur, ignore) {
 /* ---------- history ---------- */
 const hist = { undo: [], redo: [] };
 const snapshot = () => JSON.stringify({ tracks: P.tracks, clips: P.clips, markers: P.markers, aspect: P.aspect, fps: P.fps, ripple: P.ripple, name: P.name });
-function pushUndo() {
-  const s = snapshot();
+function pushHistory(s) {
   if (hist.undo[hist.undo.length - 1] !== s) hist.undo.push(s);
-  if (hist.undo.length > 120) hist.undo.shift();
+  if (hist.undo.length > 200) hist.undo.shift();
   hist.redo.length = 0;
 }
+const pushUndo = () => pushHistory(snapshot());
 function undo() { if (!hist.undo.length) return; hist.redo.push(snapshot()); Object.assign(P, JSON.parse(hist.undo.pop())); changed(); }
 function redo() { if (!hist.redo.length) return; hist.undo.push(snapshot()); Object.assign(P, JSON.parse(hist.redo.pop())); changed(); }
-function edit(fn) { pushUndo(); fn(); changed(); }
+/* only a real change becomes an undo step (and only a real change clears redo) */
+function edit(fn) {
+  const before = snapshot();
+  fn(); pruneTracks();
+  if (snapshot() !== before) pushHistory(before);
+  changed();
+}
 function pruneTracks() {
   P.tracks = P.tracks.filter((t) => ['v1', 'v2', 'v3', 'a1', 'a2'].includes(t.id) || P.clips.some((c) => c.trackId === t.id));
 }
@@ -263,37 +269,92 @@ function changed() {
   saveSoon();
 }
 
-/* ---------- storage on this device (IndexedDB), in memory if unavailable ---------- */
+/* ---------- storage on this device (IndexedDB) ----------
+   Every call reports failure instead of hiding it, and a connection iOS dropped
+   while the app was in the background is reopened once and the call retried. */
 const Store = {
-  db: null,
-  async open() {
-    try {
-      this.db = await new Promise((res, rej) => {
-        setTimeout(() => rej(new Error('storage did not answer')), 4000);
-        const r = indexedDB.open('beatcut', 1);
-        r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('blobs'); };
-        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-      });
-    } catch (e) { this.db = null; }
-  },
-  run(store, mode, fn) {
-    if (!this.db) return Promise.resolve(undefined);
-    return new Promise((res) => {
-      try {
-        const tx = this.db.transaction(store, mode), req = fn(tx.objectStore(store));
-        tx.oncomplete = () => res(req && req.result);
-        tx.onerror = tx.onabort = () => res(undefined);
-      } catch (e) { res(undefined); }
+  db: null, opening: null,
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    if (this.opening) return this.opening;
+    const p = new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error('this browser has no storage'));
+      let late = false;
+      const to = setTimeout(() => { late = true; rej(new Error('storage did not answer')); }, 6000);
+      let r;
+      try { r = indexedDB.open('beatcut', 1); } catch (e) { clearTimeout(to); return rej(e); }
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
+        if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs');
+      };
+      r.onerror = () => { clearTimeout(to); rej(r.error || new Error('storage could not be opened')); };
+      r.onsuccess = () => {
+        clearTimeout(to);
+        const db = r.result;
+        if (late) return db.close();
+        db.onclose = db.onversionchange = () => { db.close(); if (this.db === db) this.db = null; };
+        res(db);
+      };
     });
+    this.opening = p;
+    p.then((db) => { this.db = db; }, () => {}).finally(() => { this.opening = null; });
+    return p;
+  },
+  async run(store, mode, fn) {
+    for (let attempt = 0; ; attempt++) {
+      const db = await this.open();
+      try {
+        return await new Promise((res, rej) => {
+          const tx = db.transaction(store, mode), req = fn(tx.objectStore(store));
+          tx.oncomplete = () => res(req.result);
+          tx.onabort = tx.onerror = () => {
+            let err = tx.error;
+            try { err = err || req.error; } catch (e) { /* request never ran */ }
+            rej(err || new Error('storage stopped the request'));
+          };
+        });
+      } catch (e) {
+        if (attempt || e.name === 'QuotaExceededError' || e.name === 'DataCloneError') throw e;
+        try { db.close(); } catch (x) { /* already closed */ }
+        if (this.db === db) this.db = null;
+      }
+    }
   },
   get(s, k) { return this.run(s, 'readonly', (o) => o.get(k)); },
   put(s, k, v) { return this.run(s, 'readwrite', (o) => o.put(v, k)); },
   del(s, k) { return this.run(s, 'readwrite', (o) => o.delete(k)); },
   keys(s) { return this.run(s, 'readonly', (o) => o.getAllKeys()); }
 };
-let saveTimer = 0;
-function saveSoon() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => Store.put('kv', 'project', JSON.stringify(P)), 400);
-}
 
+/* ---------- saving: one writer at a time, newest state wins, failures are shown ---------- */
+const storageMessage = (e) => (e && e.name === 'QuotaExceededError'
+  ? 'Out of space: your latest changes are not saved. Free some space on your phone.'
+  : 'Your latest changes are not saved yet.');
+const Saver = {
+  timer: 0, running: null, again: false, hold: false, off: '', problem: '', media: '',
+  soon() { clearTimeout(this.timer); this.timer = setTimeout(() => this.now(), 350); },
+  /* resolves true once the current project is safely written */
+  now() {
+    clearTimeout(this.timer);
+    if (this.off || this.hold || !P) return Promise.resolve(false);
+    this.again = true;
+    if (!this.running) this.running = this.drain();
+    return this.running;
+  },
+  async drain() {
+    let ok = false;
+    try {
+      while (this.again && !this.off) {
+        this.again = false;
+        try { await Store.put('kv', 'project', JSON.stringify(P)); ok = true; this.report(''); }
+        catch (e) { ok = false; this.report(storageMessage(e)); }
+      }
+      return ok;
+    } finally { this.running = null; }
+  },
+  report(msg) { if (msg !== this.problem) { this.problem = msg; UI.saveState(); } },
+  /* 'tab': the app was opened again elsewhere; 'nostore': storage can't be read, so never write over it */
+  disable(why) { this.off = why; clearTimeout(this.timer); UI.saveState(); }
+};
+const saveSoon = () => Saver.soon();

@@ -1,6 +1,13 @@
 /* ---------- video elements are expensive on phones, so a small pool is shared ---------- */
 const Pool = {
   items: [], seq: 0, max: 6, box: null,
+  drop(it) {
+    it.v.pause(); it.v.removeAttribute('src'); it.v.load(); it.v.remove();
+    const tex = Player.r && Player.r.texs.get('vid:' + it.v._id);
+    if (tex) { Player.r.gl.deleteTexture(tex.tex); Player.r.texs.delete('vid:' + it.v._id); }
+  },
+  clear() { this.items.forEach((it) => this.drop(it)); this.items = []; },
+  trim() { this.items.sort((a, b) => b.last - a.last).splice(this.max).forEach((it) => this.drop(it)); },
   make(assetId) {
     if (!this.box) { this.box = h('div', { style: 'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0.01;pointer-events:none;z-index:-1', 'aria-hidden': 'true' }); document.body.append(this.box); }
     const v = makeVideo(MEDIA.get(assetId).url);
@@ -10,18 +17,19 @@ const Pool = {
     primeVideo(v);
     return v;
   },
-  acquire(clip, used) {
+  acquire(clip, used, overflow) {
     if (!MEDIA.get(clip.assetId)) return null;
     let it = this.items.find((x) => x.clipId === clip.id && x.asset === clip.assetId && !used.has(x));
     if (!it) {
       const want = srcTime(clip, 0);
       it = this.items.filter((x) => x.asset === clip.assetId && !used.has(x)).sort((a, b) => Math.abs(a.v.currentTime - want) - Math.abs(b.v.currentTime - want))[0];
     }
-    if (!it && this.items.length < this.max) { it = { v: this.make(clip.assetId), asset: clip.assetId }; this.items.push(it); }
+    /* export must get every frame it asks for, so it may briefly exceed the pool size */
+    if (!it && (this.items.length < this.max || (overflow && !this.items.some((x) => !used.has(x))))) { it = { v: this.make(clip.assetId), asset: clip.assetId }; this.items.push(it); }
     if (!it) {
       it = this.items.filter((x) => !used.has(x)).sort((a, b) => a.last - b.last)[0];
       if (!it) return null;
-      it.v.pause(); it.v.src = MEDIA.get(clip.assetId).url; it.v.load(); it.asset = clip.assetId;
+      this.drop(it); it.v = this.make(clip.assetId); it.asset = clip.assetId; it.unlocked = false;
     }
     it.clipId = clip.id; it.last = performance.now(); used.add(it);
     return it;
@@ -92,6 +100,20 @@ const Player = {
     requestAnimationFrame(loop);
   },
   reinit() { this.resize(); },
+  /* the audio context changed state underneath us (a phone call, Siri, a slow start) */
+  audioState() {
+    if (!this.playing || !this.armed) return;
+    const running = AudioEngine.ctx.state === 'running';
+    if (running && !this.useCtx) this.begin(this.clock());
+    else if (!running && this.useCtx) this.pause();
+  },
+  /* start picture and sound together from time t */
+  begin(t) {
+    const ctx = AudioEngine.ctx;
+    this.startT = t; this.useCtx = ctx.state === 'running';
+    this.startWhen = ctx.currentTime + 0.08; this.startPerf = performance.now() + 80;
+    if (this.useCtx) AudioEngine.start(t, this.startWhen); else AudioEngine.stop();
+  },
   resize() {
     const [W, H] = ASPECTS[P.aspect], k = 960 / Math.max(W, H);
     this.r.size(even(W * k), even(H * k));
@@ -105,22 +127,24 @@ const Player = {
     const ctx = AudioEngine.ensure(), token = ++this.token;
     this.playing = true; this.armed = false; this.preview = null;
     UI.playState();
+    /* everything that needs the tap (sound, video) starts before the first await */
+    const woke = ctx.state === 'running' ? null : ctx.resume().catch(() => {});
+    AudioEngine.keepAwake(true);
     Pool.unlock();
     Pool.sync(this.t, false);
-    await Promise.race([ctx.resume().catch(() => {}), sleep(300)]);
+    if (woke) await Promise.race([woke, sleep(1500)]);
     const until = performance.now() + 400;
     while (performance.now() < until && Pool.items.some((i) => i.v.seeking)) await sleep(16);
     if (token !== this.token) return;
     AudioEngine.prepare();
-    this.startT = this.t; this.useCtx = ctx.state === 'running';
-    this.startWhen = ctx.currentTime + 0.08; this.startPerf = performance.now() + 80;
-    if (this.useCtx) AudioEngine.start(this.startT, this.startWhen);
+    this.begin(this.t);
     this.armed = true;
+    if (!this.useCtx && P.clips.some(audible)) UI.toast('Sound is still starting up. If you hear nothing, pause and press play again.');
   },
   pause() {
     if (!this.playing) return;
     this.token++; this.playing = false; this.armed = false;
-    AudioEngine.stop(); Pool.pauseAll();
+    AudioEngine.stop(); AudioEngine.keepAwake(false); Pool.pauseAll();
     this.dirty = true;
     UI.playState(); UI.updateTime();
   },

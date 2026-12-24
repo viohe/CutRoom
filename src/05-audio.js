@@ -23,13 +23,13 @@ function beatPeriod() {
   const m = P.markers.filter((x) => x.kind === 'beat');
   return m.length > 4 ? (m[m.length - 1].t - m[0].t) / (m.length - 1) : 0.5;
 }
-function audioChain(ctx, c, head, when, stopAt) {
+function audioChain(ctx, c, head, when, stopAt, ls = 0) {
   let node = head;
   const link = (n) => { node.connect(n); node = n; };
   const gain = (v) => { const g = ctx.createGain(); g.gain.value = v; return g; };
   const filt = (type, freq, db, q) => { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; if (db !== undefined) f.gain.value = db; if (q !== undefined) f.Q.value = q; link(f); };
   const comp = (th, ratio, attack, release) => { const k = ctx.createDynamicsCompressor(); k.threshold.value = th; k.ratio.value = ratio; k.attack.value = attack; k.release.value = release; k.knee.value = 6; link(k); };
-  const lfo = (freq, depth, param) => { const o = ctx.createOscillator(), d = gain(depth); o.frequency.value = freq; o.connect(d); d.connect(param); o.start(when); o.stop(stopAt); };
+  const lfo = (freq, depth, param) => { const o = ctx.createOscillator(), d = gain(depth); o.frequency.value = freq; o.connect(d); d.connect(param); o.start(when + ((1 / freq - (ls % (1 / freq))) % (1 / freq))); o.stop(stopAt); }; // same phase wherever playback starts
   const parallel = (dry, wet, build) => { const sum = gain(1), d = gain(dry), w = gain(wet); node.connect(d); d.connect(sum); build(node, w); w.connect(sum); node = sum; };
   for (const f of c.afx) {
     if (!f.on) continue;
@@ -117,7 +117,18 @@ function duckCurve(c) {
   }
   return out;
 }
-function scheduleClip(ctx, dest, c, from, when0) {
+/* Is this clip the direct continuation of another (a split in one piece of audio)? Then no fade
+   belongs at the join: it would leave an audible dip on every cut. dir: -1 before, 1 after. */
+function joined(c, dir) {
+  return P.clips.some((o) => {
+    if (o === c || o.assetId !== c.assetId || !audible(o) || !!o.reverse !== !!c.reverse || (o.pitch || 0) !== (c.pitch || 0)) return false;
+    const a = dir < 0 ? o : c, b = dir < 0 ? c : o;
+    if (Math.abs(clipEnd(a) - b.start) > 0.002 || a.fadeOut || b.fadeIn) return false;
+    const end = srcTime(a, a.dur), start = srcTime(b, 0);
+    return Math.abs(end - start) < 0.004;
+  });
+}
+function scheduleClip(ctx, dest, c, from, when0, cache) {
   if (clipEnd(c) <= from + 0.02) return null;
   const rt = MEDIA.get(c.assetId);
   const ls = Math.max(0, from - c.start), when = when0 + Math.max(0, c.start - from), playDur = c.dur - ls, end = when + playDur;
@@ -130,7 +141,9 @@ function scheduleClip(ctx, dest, c, from, when0) {
   let offset = srcTime(c, ls);
   if (c.reverse) offset = buf.duration - offset;
 
-  const g = ctx.createGain(), duck = c.duck ? duckCurve(c) : null;
+  let duck = null;
+  if (c.duck) { duck = cache && cache.get(c); if (!duck) { duck = duckCurve(c); if (cache) cache.set(c, duck); } }
+  const g = ctx.createGain();
   const level = (lt) => {
     let v = valAt(c, 'vol', lt);
     if (c.fadeIn) v *= clamp(lt / c.fadeIn, 0, 1);
@@ -139,18 +152,22 @@ function scheduleClip(ctx, dest, c, from, when0) {
     return Math.max(0, v);
   };
   let prev = level(ls), skipped = false;
-  g.gain.setValueAtTime(0, when);
-  g.gain.linearRampToValueAtTime(prev, when + 0.006);
+  /* keep the attack of a sound that starts at its own beginning; de-click only real mid-sound starts */
+  const startsClean = ls < 0.001 && (srcTime(c, 0) < 0.005 || joined(c, -1));
+  if (startsClean) g.gain.setValueAtTime(prev, when);
+  else { g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(prev, when + 0.003); }
   for (let lt = ls + 0.03; lt < c.dur - 0.01; lt += 0.03) {
     const v = level(lt), T = when + lt - ls;
     if (Math.abs(v - prev) < 0.004) { skipped = true; continue; }
     if (skipped) g.gain.setValueAtTime(prev, T - 0.03);
     g.gain.linearRampToValueAtTime(v, T); prev = v; skipped = false;
   }
-  g.gain.setValueAtTime(prev, Math.max(when + 0.007, end - 0.008));
-  g.gain.linearRampToValueAtTime(0, Math.max(when + 0.008, end));
+  if (!joined(c, 1)) {
+    g.gain.setValueAtTime(prev, Math.max(when + 0.004, end - 0.008));
+    g.gain.linearRampToValueAtTime(0, Math.max(when + 0.005, end));
+  }
   src.connect(g);
-  let tail = audioChain(ctx, c, g, when, end + 3);
+  let tail = audioChain(ctx, c, g, when, end + 3, ls);
   if (c.pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = c.pan; tail.connect(p); tail = p; }
   tail.connect(dest);
   src.start(when, clamp(offset, 0, Math.max(0, buf.duration - 0.001)));
@@ -171,10 +188,22 @@ const AudioEngine = {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC();
+      this.ctx.addEventListener('statechange', () => Player.audioState());
     }
     try { if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'playback'; } catch (e) { /* older iOS */ }
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     return this.ctx;
+  },
+  /* older iPhones silence web audio while the ring switch is off unless a media element is playing */
+  keeper: null,
+  keepAwake(on) {
+    if (navigator.audioSession || !/iP(hone|ad|od)/.test(navigator.userAgent)) return;
+    if (!this.keeper) {
+      if (!on) return;
+      this.keeper = h('audio', { loop: true, playsinline: true });
+      this.keeper.src = URL.createObjectURL(wavBlob([new Float32Array(SR / 4)]));
+    }
+    if (on) this.keeper.play().catch(() => {}); else this.keeper.pause();
   },
   prepare() { for (const c of P.clips) if (audible(c)) variant(MEDIA.get(c.assetId), c.pitch, c.reverse); },
   start(from, when) {
@@ -193,12 +222,19 @@ const AudioEngine = {
     const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
   }
 };
-async function renderMix(duration) {
+/* The mix is rendered in 20 s blocks, so a long export never holds the whole soundtrack in
+   memory. Each block starts 6 s early so reverb, echo and compressors have settled. */
+async function renderMix(duration, onBlock, check) {
   const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  const ctx = new Off(2, Math.max(1, Math.ceil(duration * SR)), SR);
-  const bus = masterBus(ctx);
-  for (const c of P.clips) if (audible(c)) scheduleClip(ctx, bus, c, 0, 0);
-  return ctx.startRendering();
+  const total = Math.max(1, Math.round(duration * SR)), BLOCK = 20 * SR, ROLL = 6 * SR, cache = new Map();
+  for (let at = 0; at < total; at += BLOCK) {
+    if (check) check();
+    const pre = Math.min(ROLL, at), len = Math.min(BLOCK, total - at), from = (at - pre) / SR, to = (at + len) / SR;
+    const ctx = new Off(2, pre + len, SR), bus = masterBus(ctx);
+    for (const c of P.clips) if (audible(c) && c.start < to && clipEnd(c) > from) scheduleClip(ctx, bus, c, from, 0, cache);
+    const out = await ctx.startRendering();
+    await onBlock(out.getChannelData(0).subarray(pre), out.getChannelData(1).subarray(pre), at);
+  }
 }
 
 /* ---------- beat detection: onset energy, then a tempo grid fitted over the whole track ---------- */

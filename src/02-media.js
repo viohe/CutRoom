@@ -17,14 +17,14 @@ function waitMeta(v) {
     v.addEventListener('error', () => { clearTimeout(to); rej(new Error('this video format can’t be opened here')); }, { once: true });
   });
 }
-function seekTo(v, t) {
+function seekTo(v, t, wait = 2500) {
   return new Promise((res) => {
     const max = isFinite(v.duration) ? Math.max(0, v.duration - 0.001) : t;
     const target = clamp(t, 0, max);
     if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) < 0.0005) return res();
     let done = false;
     const fin = () => { if (done) return; done = true; v.removeEventListener('seeked', fin); clearTimeout(to); res(); };
-    const to = setTimeout(fin, 2500);
+    const to = setTimeout(fin, wait);
     v.addEventListener('seeked', fin);
     v.currentTime = target;
   });
@@ -107,15 +107,52 @@ async function loadRuntime(meta, blob) {
     meta.hasAudio = !!rt.audio;
   }
   MEDIA.set(meta.id, rt);
-  if (meta.kind === 'video') videoThumbs(rt, meta);
+  if (meta.kind === 'video') queueThumbs(rt, meta);
   return rt;
 }
+/* one video decoder at a time for thumbnails, however many files were just added */
+let thumbChain = Promise.resolve();
+function queueThumbs(rt, meta) { thumbChain = thumbChain.then(() => (MEDIA.get(meta.id) === rt ? videoThumbs(rt, meta) : null)).catch(() => {}); }
 async function addAsset(blob, name, kind) {
   const meta = { id: uid('m'), name, kind, duration: 0, width: 0, height: 0, hasAudio: false };
   await loadRuntime(meta, blob);
   P.assets[meta.id] = meta;
-  Store.put('blobs', meta.id, blob);
+  await keepMedia(meta, blob);
+  if (meta.kind === 'video' && !meta.hasAudio && await hasSoundTrack(blob)) UI.toast(`The sound in “${name}” can’t be read on this phone, so that clip will be silent.`);
   return meta;
+}
+/* store the file itself; a failure is remembered on the asset and shown, never ignored */
+async function keepMedia(meta, blob) {
+  if (Saver.off) { meta.unsaved = true; return false; }
+  try {
+    try { await Store.put('blobs', meta.id, blob); }
+    catch (e) {
+      /* some iOS versions can't store a File straight from the picker: copy it first */
+      if (!/Unknown|DataClone/.test(e.name) || blob.size > 300e6) throw e;
+      await Store.put('blobs', meta.id, new Blob([await blob.arrayBuffer()], { type: blob.type }));
+    }
+    delete meta.unsaved;
+    return true;
+  } catch (e) {
+    meta.unsaved = true;
+    Saver.media = `${e.name === 'QuotaExceededError' ? 'Not enough space to keep' : 'Couldn’t store'} “${meta.name}”. It works now but will be missing after you close Cutroom.`;
+    UI.saveState();
+    return false;
+  }
+}
+async function hasSoundTrack(blob) {
+  try {
+    let off = 0;
+    while (off + 8 <= blob.size) {
+      const hd = new DataView(await blob.slice(off, off + 16).arrayBuffer());
+      let size = hd.getUint32(0);
+      if (size === 1) size = Number(hd.getBigUint64(8)); else if (size === 0) size = blob.size - off;
+      if (hd.getUint32(4) === 0x6d6f6f76) return new TextDecoder('latin1').decode(await blob.slice(off, off + size).arrayBuffer()).includes('soun');
+      if (size < 8) break;
+      off += size;
+    }
+  } catch (e) { /* not an MP4 or MOV file */ }
+  return false;
 }
 function kindOfFile(f) {
   const t = f.type || '', n = f.name.toLowerCase();
