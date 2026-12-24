@@ -567,7 +567,7 @@ const UI = {
     let items;
     if (!c) {
       items = [
-        panel('media', 'Add', 'add'), panel('music', 'Music', 'music'), panel('sfx', 'Sounds', 'sfx'),
+        panel('media', 'Add', 'add'), item('wand', 'Auto sync', () => this.openPanel('auto'), 'auto'), panel('music', 'Music', 'music'), panel('sfx', 'Sounds', 'sfx'),
         item('text', 'Text', () => this.addText()), item('pip', 'Overlay', () => this.pick('fileMedia', 'overlay')),
         item('fx', 'Effects', () => this.addAdjust('fx')), item('color', 'Color', () => this.addAdjust('color')),
         panel('marker', 'Markers', 'marks'), panel('beat', 'Beats', 'beats'), panel('mic', 'Voice', 'voice'),

@@ -101,7 +101,7 @@ const Home = {
   },
   edit(list) {
     const tools = [
-      ['beat', 'Beats', () => this.tool(() => UI.openPanel('beats'))],
+      ['wand', 'Auto sync', () => this.tool(() => UI.openPanel('auto'))],
       ['speed', 'Speed', () => this.tool(() => this.firstVideo(() => UI.openPanel('speed')))],
       ['color', 'Filters', () => this.tool(() => this.firstVideo(() => UI.openPanel('color')))],
       ['fx', 'Effects', () => this.tool(() => this.firstVideo(() => UI.openPanel('fx')))],

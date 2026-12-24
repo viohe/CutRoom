@@ -383,8 +383,9 @@ const PANELS = {
     b.append(heading('Voice pitch'), chips([[-7, 'Monster'], [-4, 'Deep'], [0, 'Normal'], [4, 'High'], [7, 'Chipmunk']], c.pitch || 0, (v) => { edit(() => { c.pitch = v; }); preview(Math.max(c.start, Math.min(Player.t, clipEnd(c) - 1)), 3); }),
       slider('Semitones', { min: -12, max: 12, step: 1, fmt: (v) => (v > 0 ? '+' : '') + v, get: () => c.pitch || 0, after: (v) => { c.pitch = v; } }));
   } },
+  auto: { title: 'Auto sync', render: (b) => Auto.panel(b) },
   beats: { title: 'Beats', render(b) {
-    b.append(line(btn('Find the beats in my song', findBeats, 'primary')),
+    b.append(h('div', { class: 'solo' }, btn('Auto sync does it all', () => UI.openPanel('auto'), 'primary')), heading('Do it by hand'), line(btn('Find the beats in my song', findBeats)),
       note('Or tap the flag button along with the music while it plays.'),
       heading('Cut the main track on the beat'), line(btn('Every beat', () => cutOnBeats(1)), btn('Every 2', () => cutOnBeats(2)), btn('Every 4', () => cutOnBeats(4)), btn('Every 4 with zoom jumps', () => cutOnBeats(4, true))),
       heading('Line up what you have'), line(btn('Snap my cuts to beats', snapCutsToBeats), btn('Clear markers', () => edit(() => { P.markers = []; }))),

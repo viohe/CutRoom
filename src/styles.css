@@ -507,3 +507,4 @@ button.arow:active{transform:none;background:var(--key)}
 #update{margin:0 16px 10px;min-height:46px;flex:0 0 auto}
 .ain a{color:var(--accent)}
 .ain input[type=password]{background:#101013;border:1px solid var(--line);border-radius:15px;padding:10px 12px;font-size:17px;min-height:52px;width:100%;color:var(--text)}
+.solo{display:grid}.solo button{min-height:50px;font-size:16px}.pair.ready button{min-height:38px}.pair.ready b{font-family:var(--ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
