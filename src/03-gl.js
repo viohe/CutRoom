@@ -5,7 +5,7 @@ void main(){ v_uv=p*0.5+0.5; gl_Position=vec4(p,0.,1.); }`;
 const HEAD = `#version 300 es
 precision highp float;
 in vec2 v_uv; out vec4 o;
-uniform sampler2D u_tex; uniform vec2 u_res; uniform float u_time; uniform float u_p[8]; uniform vec3 u_col;
+uniform sampler2D u_tex; uniform vec2 u_res; uniform float u_time; uniform float u_p[24]; uniform vec3 u_col; uniform float u_pass;
 #define S (min(u_res.x,u_res.y)/1080.0)
 float rnd(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
 float luma(vec3 c){ return dot(c,vec3(0.2126,0.7152,0.0722)); }
@@ -53,7 +53,7 @@ const FX = {
     void main(){ vec4 c=T(v_uv); vec3 x=clamp(un(c),0.,1.); float b=x.b*(u_n-1.0); vec3 y=mix(samp(x,floor(b)),samp(x,min(floor(b)+1.0,u_n-1.0)),fract(b)); o=pm(mix(x,y,u_p[0]),c.a); }` },
 
   blur: { name: 'Blur', cat: 'Stylize', params: [['amount', 'Radius', 0, 60, 14]], pulse: 0, passes: 2,
-    fs: `void main(){ vec2 d=u_p[7]<0.5?vec2(1.,0.):vec2(0.,1.); float r=u_p[0]*S; vec4 s=vec4(0.); float w=0.; for(int i=-12;i<=12;i++){ float k=exp(-float(i*i)/60.0); s+=T(v_uv+d*float(i)*r/12.0/u_res)*k; w+=k; } o=s/w; }` },
+    fs: `void main(){ vec2 d=u_pass<0.5?vec2(1.,0.):vec2(0.,1.); float r=u_p[0]*S; vec4 s=vec4(0.); float w=0.; for(int i=-12;i<=12;i++){ float k=exp(-float(i*i)/60.0); s+=T(v_uv+d*float(i)*r/12.0/u_res)*k; w+=k; } o=s/w; }` },
   zoomblur: { name: 'Zoom blur', cat: 'Stylize', params: [['amount', 'Amount', 0, 1, 0.4]], pulse: 0,
     fs: `void main(){ vec4 s=vec4(0.); for(int i=0;i<20;i++){ float k=1.0-u_p[0]*0.25*float(i)/20.0; s+=T((v_uv-0.5)*k+0.5); } o=s/20.0; }` },
   motion: { name: 'Motion blur', cat: 'Stylize', params: [['amount', 'Length', 0, 200, 60], ['angle', 'Angle', 0, 360, 0]], pulse: 0,
@@ -145,7 +145,38 @@ void main(){
  else if(t==14) o=uv.y+e<1.0?A(uv+vec2(0,e)):B(uv+vec2(0,e-1.0));
  else if(t==15) o=mix(A(uv),B(uv),smoothstep(-0.02,0.02,e*1.04-0.02-uv.x));
  else if(t==16){ float r=length((uv-0.5)*u_res)/length(u_res*0.5); o=mix(A(uv),B(uv),smoothstep(-0.02,0.02,e*1.04-0.02-r)); }
- else { float l=dot(A(uv).rgb,vec3(0.33)); o=mix(A(uv),B(uv),smoothstep(l-0.15,l+0.15,p*1.3-0.15)); }
+ else if(t==17){ float l=dot(A(uv).rgb,vec3(0.33)); o=mix(A(uv),B(uv),smoothstep(l-0.15,l+0.15,p*1.3-0.15)); }
+ else if(t==18) o=uv.x+e>1.0?B(uv+vec2(e-1.0,0)):A(uv);
+ else if(t==19) o=uv.x<e?B(uv+vec2(1.0-e,0)):A(uv);
+ else if(t==20) o=uv.y+e>1.0?B(uv+vec2(0,e-1.0)):A(uv);
+ else if(t==21) o=uv.y<e?B(uv+vec2(0,1.0-e)):A(uv);
+ else if(t==22) o=uv.x<e?B(uv+vec2(1.0-e,0)):A(uv-vec2(e,0));
+ else if(t==23) o=uv.y<e?B(uv+vec2(0,1.0-e)):A(uv-vec2(0,e));
+ else if(t>=24&&t<=33){ float k; vec2 d=(uv-0.5)*u_res; float m=min(u_res.x,u_res.y); float soft=0.012;
+   if(t==24) k=1.0-uv.x; else if(t==25) k=1.0-uv.y; else if(t==26) k=uv.y; else if(t==27) k=(uv.x+1.0-uv.y)*0.5;
+   else if(t==28) k=fract(atan(d.x,d.y)/6.28318+1.0); else if(t==29) k=fract(uv.y*9.0);
+   else if(t==30){ vec2 g=floor(uv*vec2(8.0,8.0*u_res.y/u_res.x)); vec2 f=fract(uv*vec2(8.0,8.0*u_res.y/u_res.x)); k=mod(g.x+g.y,2.0)*0.5+f.x*0.5; }
+   else if(t==31) k=rnd(floor(uv*vec2(24.0,24.0*u_res.y/u_res.x)));
+   else if(t==32) k=abs(uv.x-0.5)*2.0; else k=1.0-abs(uv.x-0.5)*2.0;
+   o=mix(A(uv),B(uv),smoothstep(k-soft,k+soft,e*(1.0+soft*2.0)-soft)); }
+ else if(t==34){ float n=rnd(floor(uv*14.0))*0.3+rnd(floor(uv*40.0))*0.12; float k=uv.x*0.45+(1.0-uv.y)*0.2+n; float q=p*1.6-0.3; o=k<q?B(uv):A(uv); float edge=exp(-pow((k-q)*7.0,2.0))*hump; o.rgb=min(o.rgb+vec3(1.6,0.7,0.15)*edge,vec3(1)); }
+ else if(t==35){ o=P(uv); float a=smoothstep(0.9,0.0,length(uv-vec2(p*1.6-0.3,0.55))); float b=smoothstep(0.7,0.0,length(uv-vec2(1.3-p*1.6,0.3))); vec3 l=(vec3(1.0,0.55,0.15)*a+vec3(1.0,0.2,0.5)*b)*pow(hump,0.6)*1.3; o.rgb=1.0-(1.0-o.rgb)*(1.0-min(l,vec3(1))); }
+ else if(t==36){ vec2 d=uv-0.5; float r=length(d); vec2 u=uv+(r>0.001?d/r:vec2(0))*sin(r*40.0-p*24.0)*0.035*hump; o=mix(A(mir(u)),B(mir(u)),smoothstep(0.25,0.75,p)); }
+ else if(t==37){ vec2 d=(uv-0.5)*u_res; float r=length(d)/length(u_res*0.5); float a=hump*hump*6.0*max(0.0,1.0-r); d=mat2(cos(a),sin(a),-sin(a),cos(a))*d; vec2 u=mir(d/u_res+0.5); o=mix(A(u),B(u),smoothstep(0.35,0.65,p)); }
+ else if(t==38){ vec4 s=vec4(0); for(int i=0;i<20;i++){ float f=float(i)/19.0; vec2 u=mir((uv-0.5)*(1.0-hump*0.55*f)+0.5); s+=mix(A(u),B(u),smoothstep(0.3,0.7,p)); } o=s/20.0; }
+ else if(t>=39&&t<=41){ vec2 q=(uv-0.5)*u_res/min(u_res.x,u_res.y); float sz=max(e*2.4,0.001); q/=sz; float d;
+   if(t==39){ q.y+=0.12; float x=abs(q.x*1.1); d=length(vec2(x,q.y*1.1-sqrt(x)*0.6))-0.55; }
+   else if(t==40){ float a=atan(q.x,q.y), r=length(q); float m=abs(mod(a+0.6283,1.2566)-0.6283); d=r*(cos(m)+sin(m)*1.3)-0.62; }
+   else d=abs(q.x)+abs(q.y)-0.75;
+   o=mix(A(uv),B(uv),p>0.995?1.0:smoothstep(0.012,-0.012,d*sz)); }
+ else if(t==42){ float row=floor(uv.y*7.0); float d=mod(row,2.0)*2.0-1.0; float off=clamp(e*1.35-rnd(vec2(row,3.))*0.35,0.0,1.0); float x=uv.x+d*off; o=(x<0.0||x>1.0)?B(vec2(fract(x),uv.y)):A(vec2(x,uv.y)); }
+ else if(t==43){ float w=abs(cos(p*3.14159)); float x=(uv.x-0.5)/max(w,0.001)+0.5; float y=(uv.y-0.5)/(1.0-hump*0.12*(uv.x-0.5)*(p<0.5?1.0:-1.0))+0.5; o=(x<0.0||x>1.0||y<0.0||y>1.0)?vec4(0,0,0,1):(p<0.5?A(vec2(x,y)):B(vec2(x,y))); o.rgb*=0.55+0.45*w; }
+ else if(t==44){ float edge=1.0-e; o=vec4(0,0,0,1);
+   if(uv.x<edge){ float x=uv.x/max(edge,0.001); float y=(uv.y-0.5)*(1.0+(1.0-x)*e*0.35)+0.5; if(y>=0.0&&y<=1.0) o=A(vec2(x,y))*vec4(vec3(1.0-e*0.5),1); }
+   else { float x=(uv.x-edge)/max(e,0.001); float y=(uv.y-0.5)*(1.0+x*(1.0-e)*0.35)+0.5; if(y>=0.0&&y<=1.0) o=B(vec2(x,y))*vec4(vec3(0.5+e*0.5),1); } }
+ else if(t==45){ vec2 d=uv-0.5; float r2=dot(d,d); vec2 ua=mir(0.5+d*(1.0-e*1.6*r2))  , ub=mir(0.5+d*(1.0-(1.0-e)*1.6*r2)); ua=mir(0.5+(ua-0.5)/(1.0+e*1.5)); ub=mir(0.5+(ub-0.5)/(1.0+(1.0-e)*1.5)); o=mix(A(ua),B(ub),smoothstep(0.3,0.7,p)); }
+ else if(t==46){ vec3 h=clamp(abs(fract(p*1.5+vec3(0.0,0.67,0.33))*6.0-3.0)-1.0,0.0,1.0); o=p<0.5?mix(A(uv),vec4(h,1),p*2.0):mix(vec4(h,1),B(uv),p*2.0-1.0); }
+ else { float n=floor(p*9.0); o=mod(n,2.0)<0.5?(p<0.66?A(uv):B(uv)):(p<0.33?vec4(1):B(uv)); if(p>0.95) o=B(uv); }
 }`;
 const LAYER_FS = `#version 300 es
 precision highp float;
@@ -287,19 +318,27 @@ class Renderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, l.n, l.n * l.n, 0, gl.RGBA, gl.UNSIGNED_BYTE, l.data);
     this.texs.set(key, t); return t;
   }
+  curveTex(f) {
+    const key = 'curve:' + f.id, sig = JSON.stringify(f.curves || {}), gl = this.gl;
+    let c = this.texs.get(key);
+    if (!c) { c = { tex: this.newTex(), ready: true, sig: null }; this.texs.set(key, c); }
+    if (c.sig !== sig) { c.sig = sig; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, c.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, curvePixels(f.curves)); }
+    return c;
+  }
   applyFx(input, clip, lt, t, slot) {
     let cur = input, flip = 0;
     for (const f of clip.fx) {
-      if (!f.on) continue;
+      if (!f.on || (this.bypass && GRADE_TYPES.includes(f.type))) continue;
       const def = FX[f.type];
       if (!def) continue;
       const vals = def.params.map((p) => valAt(clip, `fx.${f.id}.${p[0]}`, lt));
       if (f.beat && def.pulse !== undefined) vals[def.pulse] *= beatEnv(t);
       const prog = this.prog('fx:' + f.type, HEAD + def.fs);
       for (let pass = 0; pass < (def.passes || 1); pass++) {
-        const arr = new Float32Array(8); arr.set(vals.slice(0, 8));
-        if (def.passes) arr[7] = pass;
-        const uni = { u_tex: { tex: cur.tex }, u_res: [this.w, this.h], u_time: t, 'u_p[0]': { arr }, u_col: hexRgb(f.color || '#ffffff') };
+        const arr = new Float32Array(24); arr.set(vals.slice(0, 24));
+        if (f.type === 'look') { const g = LOOK_LIST[Math.round(vals[1])]; if (g && g.p) arr.set(g.p, 2); }
+        const uni = { u_tex: { tex: cur.tex }, u_res: [this.w, this.h], u_time: t, u_pass: pass, 'u_p[0]': { arr }, u_col: hexRgb(f.color || '#ffffff') };
+        if (f.type === 'curves') uni.u_curve = { tex: this.curveTex(f).tex };
         if (f.type === 'lut') { const l = this.lutTex(f.lut); if (!l) continue; uni.u_lut = { tex: l.tex }; uni.u_n = l.n; }
         const target = this.fbo(slot + (flip ^= 1));
         this.draw(prog, target, uni);

@@ -241,6 +241,7 @@ const Player = {
     const t = Math.max(0, Math.min(this.preview !== null ? this.preview : this.t, dur - 0.5 / P.fps));
     const busy = Pool.sync(t, this.playing && this.armed);
     this.drawn = this.playing ? Math.floor(t * P.fps) : '';
+    this.r.bypass = !!this.bypass;
     this.r.render(t, previewSource);
     if (busy && !this.playing && this.busyFrames++ < 120) this.dirty = true; else this.busyFrames = 0;
   }

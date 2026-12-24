@@ -263,3 +263,18 @@ canvas.graph.speed{display:block;max-width:none;touch-action:pan-x;border:0;marg
 .trio,.duo{display:grid;gap:6px;margin:6px 0}
 .trio{grid-template-columns:repeat(3,1fr)} .duo{grid-template-columns:1fr 1fr}
 .trio button,.duo button{min-height:40px;padding:6px 4px}
+/* color grading */
+.tabs,.cats{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:2px 0 8px;flex-wrap:nowrap}
+.tabs button,.cats button{flex:0 0 auto;white-space:nowrap}
+canvas.graph.curves{display:block;width:100%;max-width:300px;height:auto;aspect-ratio:1;margin:0 auto;touch-action:none;background:#0d0f13;border:1px solid var(--line);border-radius:10px}
+.wheels{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wheelbox{display:grid;grid-template-columns:minmax(0,1fr) 46px;align-items:center;justify-items:center;gap:2px 4px;background:var(--panel2);border-radius:10px;padding:6px}
+.wheelbox b{grid-column:1/-1;font:600 12px/1.2 var(--ui)}
+.wheelbox canvas{grid-column:1/-1;width:100%;max-width:150px;height:auto;aspect-ratio:1;touch-action:none}
+.wheelbox .val{width:100%;background:var(--panel)}
+.swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+.swatches button{height:36px;padding:0;border-radius:8px;border:2px solid transparent}
+.swatches button.on{border-color:#fff}
+canvas.scope{display:block;width:100%;height:auto;border-radius:10px;background:#07080a}
+.foot{margin-top:14px}
+button.hold{width:100%;touch-action:none}

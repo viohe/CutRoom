@@ -54,7 +54,7 @@ const PV = {
     const fx = (type, p, id = 'pv') => { const f = makeFx(type); f.id = id; Object.assign(f.p, p); return f; };
     let clips = [clip('pa')];
     if (spec.look !== undefined) clips[0].fx = [fx('look', { preset: spec.look, amount: 1 })];
-    if (spec.fx) clips[0].fx = [fx(spec.fx, spec.fx === 'adjust' ? { saturation: 0.5, contrast: 0.3 } : {})];
+    if (spec.fx) clips[0].fx = [fx(spec.fx, spec.fx === 'adjust' ? { saturation: 0.5, contrast: 0.3 } : spec.fx === 'mono' ? { contrast: 0.4 } : {})];
     if (spec.anim) Object.assign(clips[0], spec.out ? { animOut: spec.anim, animDur: 0.9 } : { animIn: spec.anim, animDur: 0.9 });
     if (spec.trans) clips = [clip('pa', { dur: 0.8 }), clip('pb', { start: 0.8, dur: 0.8, trIn: { type: spec.trans, d: 0.8 } })];
     try {
@@ -74,7 +74,7 @@ const PV = {
   },
   /* effects that stand still are shown sweeping across the picture, so before and after are side by side */
   make(spec) {
-    const still = spec.look !== undefined || (spec.fx && !['glitch', 'vhs', 'grain', 'shake', 'punch', 'flash', 'strobe', 'leak', 'wave', 'kaleido'].includes(spec.fx));
+    const still = spec.look !== undefined || (spec.fx && !FX[spec.fx].anim);
     const list = [];
     const before = still ? this.copy(this.shot({}, 0.5)) : null, after = still ? this.copy(this.shot(spec, 0.5)) : null;
     for (let i = 0; i < this.N; i++) {
@@ -103,18 +103,29 @@ const PV = {
   },
   /* one tile at a time, so taps stay responsive while the rest fill in */
   build() {
-    const next = [...this.tiles].find((t) => t.el.isConnected && !this.frames.has(t.key));
+    const next = [...this.tiles].find((t) => !this.frames.has(t.key) && this.visible(t));
     if (!next || Player.playing || Exporter.running) { this.running = false; return; }
-    try { this.frames.set(next.key, this.make(next.spec)); this.paint(next); }
+    try { this.frames.set(next.key, this.make(next.spec)); this.paint(next); this.trim(); }
     catch (e) { this.frames.set(next.key, []); Loader.note('preview: ' + e.message); }
     setTimeout(() => this.build(), 8);
+  },
+  visible(t) {
+    if (!t.el.isConnected) return false;
+    const r = t.el.getBoundingClientRect();
+    return r.width > 0 && r.bottom > -60 && r.top < innerHeight + 60;
+  },
+  LIMIT: 42,
+  trim() {
+    if (this.frames.size <= this.LIMIT) return;
+    const shown = new Set([...this.tiles].filter((t) => this.visible(t)).map((t) => t.key));
+    for (const k of this.frames.keys()) { if (this.frames.size <= this.LIMIT) break; if (!shown.has(k)) this.frames.delete(k); }
   },
   paint(t) { const list = this.frames.get(t.key); if (list && list.length) t.view.getContext('2d').drawImage(list[this.step % list.length], 0, 0); },
   animate() {
     this.step = (this.step + 1) % (this.N * 100);
-    for (const t of this.tiles) { if (!t.el.isConnected) this.tiles.delete(t); else this.paint(t); }
+    for (const t of this.tiles) { if (!t.el.isConnected) this.tiles.delete(t); else if (this.visible(t)) this.paint(t); }
     if (!this.tiles.size) { clearInterval(this.timer); this.timer = 0; }
-    else if (!this.running && [...this.tiles].some((t) => !this.frames.has(t.key))) this.wake();
+    else if (!this.running && [...this.tiles].some((t) => !this.frames.has(t.key) && this.visible(t))) this.wake();
   }
 };
 /* the "nothing" choice at the start of a grid */

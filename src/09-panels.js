@@ -380,8 +380,8 @@ const PANELS = {
       heading('Next'), line(btn('Animate', () => UI.openPanel('animate')), btn('Position and keyframes', () => UI.openPanel('transform'))));
   } },
   fx: { title: 'Effects', clip: true, render(b, c) {
-    const cats = ['Color', 'Stylize', 'Motion', 'Key & mask'];
-    UI.fxCat = UI.fxCat || 'Stylize';
+    const cats = FX_CATS;
+    if (!cats.includes(UI.fxCat)) UI.fxCat = 'Blur';
     b.append(h('div', { class: 'tabs' }, cats.map((k) => btn(k, () => { UI.fxCat = k; UI.renderPanel(); }, k === UI.fxCat ? 'on' : ''))),
       (PV.prepare(), PV.grid(Object.entries(FX).filter(([, d]) => d.cat === UI.fxCat && !d.hidden).map(([type, d]) => PV.tile(d.name, { fx: type }, c.fx.some((f) => f.type === type), () => {
         edit(() => c.fx.push(makeFx(type)));
@@ -397,7 +397,8 @@ const PANELS = {
         i > 0 ? btn('↑', () => move(-1)) : null, i < c.fx.length - 1 ? btn('↓', () => move(1)) : null,
         btn(f.on ? 'On' : 'Off', () => edit(() => { f.on = !f.on; }), f.on ? 'on' : ''),
         btn('Remove', () => edit(() => { c.fx.splice(i, 1); for (const k of Object.keys(c.kf)) if (k.startsWith(`fx.${f.id}.`)) delete c.kf[k]; }))));
-      for (const [key, label, min, max, dflt] of d.params) {
+      if (d.hidden && ['wheels', 'curves', 'hsl'].includes(f.type)) { card.append(line(btn('Edit in Color', () => { UI.colorTab = { wheels: 'Wheels', curves: 'Curves', hsl: 'Mixer' }[f.type]; UI.openPanel('color'); }))); }
+      else for (const [key, label, min, max, dflt] of d.params) {
         if (d.choices && d.choices[key]) card.append(h('div', { class: 'row' }, h('label', null, label), h('select', { 'aria-label': label, onchange: (e) => edit(() => { f.p[key] = +e.target.value; }) }, d.choices[key].map((n, j) => h('option', { value: j, selected: j === Math.round(f.p[key]) }, n)))));
         else card.append(kfRow(c, `fx.${f.id}.${key}`, label, min, max, max - min > 20 ? 1 : 0.01, undefined, 0, dflt));
       }
@@ -414,31 +415,7 @@ const PANELS = {
     }); UI.toast('Copied'); })));
     easingSection(b, c);
   } },
-  color: { title: 'Color', clip: true, render(b, c) {
-    const lookFx = c.fx.find((f) => f.type === 'look');
-    const pickLook = (i) => edit(() => {
-      if (i < 0) c.fx = c.fx.filter((f) => f.type !== 'look');
-      else if (lookFx) lookFx.p.preset = i;
-      else { const f = makeFx('look'); f.p.preset = i; c.fx.push(f); }
-    });
-    PV.prepare();
-    b.append(heading('Filters'), PV.grid([noneTile(!lookFx, () => pickLook(-1)), ...LOOKS.map((n, i) => PV.tile(n, { look: i }, !!lookFx && Math.round(lookFx.p.preset) === i, () => pickLook(i)))]));
-    if (lookFx) b.append(slider('Strength', { min: 0, max: 1, step: 0.01, fmt: fmtPct, get: () => lookFx.p.amount, set: (v) => { lookFx.p.amount = v; } }));
-    b.append(line(btn('Import a .cube LUT', () => $('fileLut').click())), heading('Correct'));
-    const find = () => c.fx.find((f) => f.type === 'adjust');
-    for (const [key, label, min, max] of FX.adjust.params) {
-      b.append(kfRow(c, (create) => {
-        let f = find();
-        if (!f && create) { f = makeFx('adjust'); c.fx.unshift(f); }
-        return f ? `fx.${f.id}.${key}` : null;
-      }, label, min, max, 0.01));
-    }
-    b.append(line(btn('Reset color', () => edit(() => {
-      for (const f of c.fx.filter((q) => q.type === 'adjust' || q.type === 'look' || q.type === 'lut')) for (const k of Object.keys(c.kf)) if (k.startsWith(`fx.${f.id}.`)) delete c.kf[k];
-      c.fx = c.fx.filter((f) => f.type !== 'adjust' && f.type !== 'look' && f.type !== 'lut');
-    }))));
-    easingSection(b, c);
-  } },
+  color: { title: 'Color', clip: true, render: (b, c) => Grade.render(b, c) },
   transform: { title: 'Motion', clip: true, render(b, c) {
     if (c.type === 'adjust') {
       b.append(note('How strongly this layer changes what is under it.'), kfRow(c, 'opacity', 'Strength', 0, 1, 0.01, fmtPct, 0, 1));
