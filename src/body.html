@@ -1,0 +1,43 @@
+<div id="app">
+  <header class="top gut">
+    <button id="btnProject" class="ghost name"></button>
+    <button id="btnUndo" class="icon" aria-label="Undo"></button>
+    <button id="btnRedo" class="icon" aria-label="Redo"></button>
+    <button id="btnAspect" class="chip" aria-label="Video shape"></button>
+    <button id="btnExport" class="primary">Export</button>
+  </header>
+  <main class="stage" id="stage">
+    <canvas id="view" aria-label="Video preview"></canvas>
+    <div class="banner" id="demoBanner" hidden><span>Demo edit. Press play, then try the tools.</span><button id="btnOwn" class="primary">Use my clips</button></div>
+    <div class="hint" id="emptyHint" hidden><div>Your timeline is empty.</div><button id="btnEmptyAdd" class="primary">Add videos or photos</button></div>
+  </main>
+  <div class="transport gut">
+    <button id="btnStart" class="icon" aria-label="Go to start"></button>
+    <button id="btnPlay" class="icon" aria-label="Play"></button>
+    <span id="tc"></span>
+    <span class="sp" id="tsp"></span>
+    <input type="range" id="scrub" min="0" max="1" step="0.001" value="0" aria-label="Scrub" hidden>
+    <button id="btnMarker" class="icon" aria-label="Add marker"></button>
+    <button id="btnZoomOut" class="icon" aria-label="Zoom timeline out"></button>
+    <button id="btnZoomIn" class="icon" aria-label="Zoom timeline in"></button>
+  </div>
+  <div class="lower" id="lower">
+    <canvas id="ruler"></canvas>
+    <div id="timeline"><div id="tlContent"></div></div>
+    <div id="playhead"></div>
+    <nav id="toolbar" class="gut"></nav>
+    <section id="sheet" hidden>
+      <header class="gut"><h2 id="sheetTitle"></h2><button id="sheetClose" class="primary">Done</button></header>
+      <div id="sheetBody" class="gut"></div>
+    </section>
+  </div>
+  <section class="modal" id="modal" hidden>
+    <header class="gut"><h2 id="modalTitle"></h2><button id="modalClose">Close</button></header>
+    <div class="body gut" id="modalBody"></div>
+  </section>
+  <div id="busy" hidden></div>
+  <div id="toast" role="status" hidden></div>
+  <input type="file" id="fileMedia" accept="video/*,image/*" multiple class="offscreen" tabindex="-1" aria-hidden="true">
+  <input type="file" id="fileAudio" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac" multiple class="offscreen" tabindex="-1" aria-hidden="true">
+  <input type="file" id="fileLut" accept=".cube" class="offscreen" tabindex="-1" aria-hidden="true">
+</div>
