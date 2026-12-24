@@ -162,3 +162,62 @@ button,select,input,label,.clip,.item{touch-action:manipulation}
 button:active{filter:brightness(1.35)}
 #tlContent.gliding{will-change:transform}
 .clip{contain:paint}
+
+/* ---------- look and feel ---------- */
+:root{--bg:#0d0d10;--panel:#161619;--panel2:#242429;--line:#2c2c33;--text:#f4f4f6;--muted:#9b9ba6;--accent:#ffb224;
+  --ui:-apple-system,BlinkMacSystemFont,'Inter',system-ui,sans-serif;--body:-apple-system,BlinkMacSystemFont,'Inter',system-ui,sans-serif}
+button{font-weight:600;font-size:14px;border-color:transparent;border-radius:10px;letter-spacing:0}
+button.on{border-color:var(--accent)}
+h2{font-weight:700;font-size:17px}
+h3{text-transform:none;letter-spacing:0;font-size:13px;color:var(--text);margin:16px 0 8px}
+textarea,input[type=text],select{border-color:transparent;border-radius:10px}
+.top{gap:6px;background:var(--bg)}
+.top .name{font-size:15px}
+.chip{font:600 12px/1 var(--ui);padding:9px}
+#btnExport{padding:8px 14px;border-radius:999px}
+.transport{border-block:0;background:var(--bg)}
+#toolbar{flex-basis:70px;background:var(--bg);border-top:1px solid var(--line)}
+#toolbar button{min-width:62px;height:60px;font-size:11px;font-weight:500;gap:7px}
+#toolbar svg{width:23px;height:23px;stroke-width:1.6}
+#sheet{border-radius:16px 16px 0 0;border-top:0;box-shadow:0 -6px 24px rgba(0,0,0,.45)}
+#app.panel-open{grid-template-rows:auto minmax(0,1fr) auto minmax(260px,52%)}
+#sheet>header{border-bottom-color:var(--line);padding-block:8px}
+#sheetClose{border-radius:999px;padding:7px 16px}
+.row>label{font-weight:500}
+input[type=range]{height:34px}
+.tabs button{background:transparent;color:var(--muted)}
+.tabs button.on{background:var(--panel2);color:var(--text);border-color:transparent}
+.fxcard{border:0}
+.item{border-color:transparent;background:var(--panel2)}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 8px}
+.tiles .tile{display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:0;background:transparent;border:0;min-width:0}
+.tiles canvas,.tiles i{display:block;width:100%;aspect-ratio:4/5;height:auto;border-radius:10px;background:var(--panel2);border:2px solid transparent}
+.tiles i{display:grid;place-items:center;font-style:normal;font-size:24px;color:var(--muted)}
+.tiles span{font:500 11px/1.2 var(--ui);color:var(--muted);text-align:center;overflow-wrap:anywhere}
+.tiles .on canvas,.tiles .on i{border-color:var(--accent)}
+.tiles .on span{color:var(--accent)}
+/* home */
+#home{position:absolute;inset:0;z-index:25;background:var(--bg);display:flex;flex-direction:column}
+#home>header{padding-block:12px 4px}
+#home h1{margin:0;font:800 26px/1.1 var(--ui);letter-spacing:-.02em}
+#homeBody{flex:1;overflow:auto;overscroll-behavior:contain;padding-block:8px 24px;min-height:0}
+#homeBody h2{margin:22px 0 10px}
+.starts{display:grid;grid-template-columns:3fr 2fr;gap:10px}
+.start{height:116px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;border-radius:16px;background:var(--panel2);font-size:15px}
+.start.main{background:linear-gradient(150deg,#ffc34d,#ff8a3d);color:#1d1100}
+.start i{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:rgba(0,0,0,.78);color:#fff}
+.recents{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none}
+.recent{flex:0 0 100px;display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:0;background:transparent;text-align:left;min-width:0}
+.recent img,.recent i{display:grid;place-items:center;width:100%;height:100px;object-fit:cover;border-radius:12px;background:var(--panel2);color:var(--muted)}
+.recent b{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recent span{font-size:11px;color:var(--muted)}
+.tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tools button{display:flex;flex-direction:column;align-items:center;gap:9px;padding:14px 4px;background:transparent;font-size:12px;font-weight:500}
+.tools svg{width:28px;height:28px;stroke-width:1.5}
+#homeTabs{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);padding-block:6px;flex:0 0 auto}
+#homeTabs button{display:flex;flex-direction:column;align-items:center;gap:4px;background:transparent;border:0;font-size:11px;color:var(--muted)}
+#homeTabs button.on{color:var(--text)}
+.proj .recent{flex:1;flex-direction:row;align-items:center;gap:10px}
+.proj .recent img,.proj .recent i{width:52px;height:52px;flex:0 0 auto}
+.proj .recent b{flex:1;font-size:14px}
+#btnAspect{display:none} /* the shape lives on the Project screen; the name gets the room */

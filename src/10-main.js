@@ -295,6 +295,8 @@ async function openStorage() {
       if (again) await loadProject(project); else Loader.mark(null);
     }
     Projects.others = (await Projects.list()).some((x) => x.p.id !== P.id);
+    /* straight back into the edit that was open; the home screen otherwise */
+    if (!P.clips.length || await Store.get('kv', 'home') === true) Home.show();
     cleanupStorage();
   } catch (e) {
     console.warn('could not reopen', e);

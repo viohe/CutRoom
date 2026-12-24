@@ -37,6 +37,7 @@ function setSpeedShape(c, shape, keep) {
 }
 async function importFiles(files, role) {
   if (!files.length) return;
+  await Home.pending; Home.pending = null;
   const before = snapshot(), wasEmpty = !P.clips.length;
   let added = 0, relinked = 0, firstVisual = null;
   for (let i = 0; i < files.length; i++) {
@@ -59,6 +60,7 @@ async function importFiles(files, role) {
     } catch (err) { UI.toast(`${f.name}: ${err.message || 'could not be opened'}`); }
   }
   UI.busy(null);
+  if (Home.open && (added || relinked)) setTimeout(() => Home.imported(), 0);
   if (relinked) { UI.toast(`Reconnected ${relinked} missing ${relinked === 1 ? 'file' : 'files'}`); changed(); }
   if (!added) return;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -86,7 +88,7 @@ const UI = {
     $('btnProject').onclick = () => Modals.project();
     $('btnAspect').onclick = () => Modals.project();
     $('btnExport').onclick = () => Modals.export();
-    Help.init();
+    Help.init(); Home.init();
     $('btnHelp').onclick = () => Help.open();
     $('sheetClose').onclick = () => this.closePanel();
     $('modalClose').onclick = () => Modals.close();
@@ -581,6 +583,7 @@ const UI = {
     Player.pause();
     if (c && ['fx', 'color', 'transform', 'speed', 'text', 'animate'].includes(name) && (Player.t < c.start || Player.t >= clipEnd(c))) Player.seek(c.start + Math.min(c.dur / 2, 0.6));
     this.panel = name;
+    $('app').classList.add('panel-open');
     $('sheet').hidden = false;
     $('sheetBody').scrollTop = 0;
     this.renderPanel();
@@ -590,6 +593,7 @@ const UI = {
     Voice.stop();
     this.panel = null; this.live = []; this.kfSig = ''; this.sliding = false;
     $('sheet').hidden = true;
+    $('app').classList.remove('panel-open');
   },
   renderPanel() {
     if (!this.panel) return;

@@ -359,6 +359,8 @@ const Saver = {
         /* a new project that nothing has been put in yet isn't worth keeping */
         if (!P.stored && !P.clips.length && !P.markers.length && !Object.keys(P.assets).length) { ok = true; continue; }
         P.stored = true; P.updated = Date.now(); P.at = Player.t;
+        const cover = P.clips.filter((c) => c.type === 'media' && isVisual(c)).sort((a, b) => a.start - b.start).map((c) => MEDIA.get(c.assetId)).find((rt) => rt && rt.thumbs.length);
+        if (cover) P.thumb = cover.thumbs[0].src;
         try { await Store.put('kv', 'project:' + P.id, JSON.stringify(P));
           if (this.current !== P.id) { await Store.put('kv', 'current', P.id); this.current = P.id; }
           ok = true; this.report(''); }

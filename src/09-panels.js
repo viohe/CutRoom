@@ -395,7 +395,7 @@ const PANELS = {
     area.addEventListener('input', () => { liveStart(); T.str = area.value; Player.dirty = true; saveSoon(); });
     area.addEventListener('change', () => { liveEnd(); UI.refresh(); saveSoon(); });
     const color = (label, key) => h('label', { class: 'line' }, h('input', { type: 'color', value: T[key], oninput: (e) => { liveStart(); T[key] = e.target.value; Player.dirty = true; }, onchange: () => { liveEnd(); UI.refresh(); saveSoon(); } }), label);
-    b.append(area, heading('Styles'), chips(Object.entries(TEXT_PRESETS).map(([k, v]) => [k, v[0]]), '', (k) => edit(() => { c.text = textPreset(k, c.text.str); })),
+    b.append(area, heading('Styles'), (PV.prepare(), PV.grid(Object.entries(TEXT_PRESETS).map(([k, v]) => PV.tile(v[0], { text: k }, false, () => edit(() => { c.text = textPreset(k, c.text.str); }))))),
       heading('Font'), h('select', { 'aria-label': 'Font', onchange: (e) => edit(() => { T.font = e.target.value; }) }, Object.keys(FONTS).map((f) => h('option', { value: f, selected: f === T.font }, f))),
       slider('Size', { min: 3, max: 32, step: 0.5, get: () => c.text.size, set: (v) => { c.text.size = v; } }),
       slider('Outline', { min: 0, max: 20, step: 1, get: () => c.text.stroke, set: (v) => { c.text.stroke = v; } }),
@@ -412,10 +412,10 @@ const PANELS = {
     const cats = ['Color', 'Stylize', 'Motion', 'Key & mask'];
     UI.fxCat = UI.fxCat || 'Stylize';
     b.append(h('div', { class: 'tabs' }, cats.map((k) => btn(k, () => { UI.fxCat = k; UI.renderPanel(); }, k === UI.fxCat ? 'on' : ''))),
-      h('div', { class: 'grid' }, Object.entries(FX).filter(([, d]) => d.cat === UI.fxCat && !d.hidden).map(([type, d]) => btn(d.name, () => {
+      (PV.prepare(), PV.grid(Object.entries(FX).filter(([, d]) => d.cat === UI.fxCat && !d.hidden).map(([type, d]) => PV.tile(d.name, { fx: type }, c.fx.some((f) => f.type === type), () => {
         edit(() => c.fx.push(makeFx(type)));
         UI.toast(d.name + ' added. Its sliders are below.');
-      }, c.fx.some((f) => f.type === type) ? 'on' : ''))));
+      })))));
     if (!c.fx.length) return b.append(note('Effects stack from top to bottom. Each slider can be keyframed.'));
     b.append(heading('On this clip'));
     c.fx.forEach((f, i) => {
@@ -445,11 +445,13 @@ const PANELS = {
   } },
   color: { title: 'Color', clip: true, render(b, c) {
     const lookFx = c.fx.find((f) => f.type === 'look');
-    b.append(heading('Looks'), chips([[-1, 'None'], ...LOOKS.map((n, i) => [i, n])], lookFx ? Math.round(lookFx.p.preset) : -1, (i) => edit(() => {
+    const pickLook = (i) => edit(() => {
       if (i < 0) c.fx = c.fx.filter((f) => f.type !== 'look');
       else if (lookFx) lookFx.p.preset = i;
       else { const f = makeFx('look'); f.p.preset = i; c.fx.push(f); }
-    })));
+    });
+    PV.prepare();
+    b.append(heading('Filters'), PV.grid([noneTile(!lookFx, () => pickLook(-1)), ...LOOKS.map((n, i) => PV.tile(n, { look: i }, !!lookFx && Math.round(lookFx.p.preset) === i, () => pickLook(i)))]));
     if (lookFx) b.append(slider('Strength', { min: 0, max: 1, step: 0.01, fmt: fmtPct, get: () => lookFx.p.amount, set: (v) => { lookFx.p.amount = v; } }));
     b.append(line(btn('Import a .cube LUT', () => $('fileLut').click())), heading('Correct'));
     const find = () => c.fx.find((f) => f.type === 'adjust');
@@ -497,15 +499,18 @@ const PANELS = {
       edit(() => { c.trIn = type ? { type, d: c.trIn ? c.trIn.d : 0.4 } : null; });
       if (type) preview(Math.max(0, c.start - 0.7), 1.4);
     };
-    b.append(note(joined ? 'Plays across the cut before this clip.' : 'Plays as this clip appears.'), chips([['', 'None'], ...Object.entries(TRANSITIONS)], c.trIn ? c.trIn.type : '', apply));
+    b.append(note(joined ? 'Plays across the cut before this clip.' : 'Plays as this clip appears.'), (PV.prepare(), PV.grid([noneTile(!c.trIn, () => apply('')), ...Object.entries(TRANSITIONS).map(([id, name]) => PV.tile(name, { trans: id }, !!c.trIn && c.trIn.type === id, () => apply(id)))])));
     if (c.trIn) b.append(slider('Length', { min: 0.1, max: 1.5, step: 0.05, fmt: fmtSec, get: () => c.trIn.d, set: (v) => { c.trIn.d = v; } }),
       line(btn('Use on every cut', () => { edit(() => clipsOn(c.trackId).forEach((o, i) => { if (i && o.type === 'media') o.trIn = { ...c.trIn }; })); UI.toast('Added to every cut'); })));
     b.append(line(btn('Remove all transitions', () => edit(() => P.clips.forEach((o) => { o.trIn = null; })))));
   } },
   animate: { title: 'Animate', clip: true, render(b, c) {
     const all = c.type === 'text' ? { ...ANIMS, ...TEXT_ANIMS } : ANIMS;
-    b.append(heading('As it appears'), chips(Object.entries(all), c.animIn, (v) => { edit(() => { c.animIn = v; }); if (v !== 'none') preview(c.start, Math.min(c.dur, 1.6)); }),
-      heading('As it leaves'), chips(Object.entries(ANIMS), c.animOut, (v) => { edit(() => { c.animOut = v; }); if (v !== 'none') preview(Math.max(c.start, clipEnd(c) - 1.2), 1.2); }),
+    PV.prepare();
+    const pick = (key, out) => (v) => { edit(() => { c[key] = v; }); if (v !== 'none') preview(out ? Math.max(c.start, clipEnd(c) - 1.2) : c.start, out ? 1.2 : Math.min(c.dur, 1.6)); };
+    const tiles = (list, key, out) => PV.grid(Object.entries(list).map(([v, name]) => (v === 'none' ? noneTile(c[key] === v, () => pick(key, out)(v))
+      : PV.tile(name, TEXT_ANIMS[v] ? { textAnim: v } : out ? { anim: v, out: true } : { anim: v }, c[key] === v, () => pick(key, out)(v)))));
+    b.append(heading('As it appears'), tiles(all, 'animIn', false), heading('As it leaves'), tiles(ANIMS, 'animOut', true),
       slider('Length', { min: 0.1, max: 2, step: 0.05, fmt: fmtSec, get: () => c.animDur, set: (v) => { c.animDur = v; } }));
   } },
   volume: { title: 'Volume', clip: true, render(b, c) {

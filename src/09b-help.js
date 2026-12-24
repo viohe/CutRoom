@@ -1,8 +1,11 @@
 /* ---------- Ask AI: questions about Cutroom, answered by Claude ----------
    GUIDE is the only thing the assistant knows about the app: keep it in step with the screens. */
 const GUIDE = `
+HOME SCREEN (the back arrow at the top left of the editor, label Home)
+New video (pick videos or photos), Montage, "Carry on" with recent projects, and Tools: Auto montage, Cut to beat, Slow motion, Filters, Effects, Text, Extract audio, Add music, Voiceover. Tabs at the bottom: Edit, Projects (open or delete), Ask AI. Filters, effects, transitions, animations and title styles are shown as moving previews made from your own footage.
+
 SCREEN LAYOUT
-- Top bar: project name button (opens the Project screen), Undo, Redo, shape button such as 9:16, Export, and the ? button (this helper).
+- Top bar: project name button (opens the Project screen), Undo, Redo, Export, and the ? button (this helper).
 - Middle: the video preview. Tap it to play or pause. With a clip selected, drag it to move the picture, pinch to resize or rotate.
 - Transport row: go to start, play/pause, time, flag button (adds or removes a marker at the white line; works while playing), minus and plus to zoom the timeline.
 - Timeline: swipe sideways to scrub, pinch to zoom, tap a clip to select it, drag the yellow handles to trim, hold a clip then drag to move it (also to another layer). Tracks: V1 is the main video track, V2 and V3 sit on top, A1 and A2 are sound. Tap a track's label to hide or mute it. The + button between two clips adds a transition. Clips snap to markers, the white line and each other.
@@ -21,7 +24,7 @@ Back, Split, then by clip type:
 
 PANELS
 - Effects, tabs Color / Stylize / Motion / Key & mask: ${Object.values(FX).filter((d) => !d.hidden).map((d) => d.name).join(', ')}. Added effects have sliders, On/Off, order arrows, Remove, some have "Pulse on beats", and "Copy these effects to every main clip".
-- Color: looks (${LOOKS.join(', ')}) with strength, Import a .cube LUT, sliders Exposure, Contrast, Saturation, Warmth, Tint, Highlights, Shadows, Vibrance, and Reset color.
+- Color: filters under the heading Filters (${LOOKS.join(', ')}) with strength, Import a .cube LUT, sliders Exposure, Contrast, Saturation, Warmth, Tint, Highlights, Shadows, Vibrance, and Reset color.
 - Speed: a Speed slider from 0.1x to 8x, preset speeds, speed ramps (Velocity, Hit, Speed up, Slow down, Bullet time, Flash in), "Keep clip length (stays on the beat)", and a speed graph whose dots you drag up for fast and down for slow.
 - Motion: Left/right, Up/down, Scale, Rotate, Opacity, Fill frame / Fit whole, Mirror, Reset, Blend mode.
 - Keyframes: every slider with a diamond can be animated. Move the white line, tap the diamond, move the line, change the value. The arrows jump between keyframes. At a keyframe, "Keyframe easing" offers Linear, Ease in, Ease out, Smooth, Hold and a draggable curve.
