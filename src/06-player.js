@@ -53,7 +53,7 @@ const Pool = {
       if (v.readyState < 2 || v.seeking) busy = true;
       if (v.readyState < 1) continue;
       const want = clamp(srcTime(c, lt), 0, Math.max(0, assetOf(c).duration - 0.03));
-      const rate = clamp(speedAt(c, lt), 0.1, 8);
+      const rate = clamp(speedAt(c, lt), 0.1, 16);
       v._wanted = playing && !c.reverse;
       if (v._wanted) {
         const drift = v.currentTime - want;

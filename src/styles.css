@@ -95,7 +95,7 @@ h3{font:600 12px/1.2 var(--ui);margin:14px 0 6px;color:var(--muted);text-transfo
 .row{display:grid;grid-template-columns:86px minmax(0,1fr) 52px;align-items:center;gap:8px;min-height:36px}
 .row.kf{grid-template-columns:70px minmax(0,1fr) 46px 78px;gap:6px}
 .row>label{font:600 13px/1.1 var(--ui);color:var(--muted)}
-.row output{font:500 11px/1 var(--mono);text-align:right;font-variant-numeric:tabular-nums}
+.row .val{font:500 11px/1 var(--mono);text-align:right;font-variant-numeric:tabular-nums}
 input[type=range]{width:100%;accent-color:var(--accent);min-width:0;height:30px}
 input[type=color]{width:44px;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:2px}
 .kfbtns{display:flex;justify-content:flex-end}
@@ -221,3 +221,45 @@ input[type=range]{height:34px}
 .proj .recent img,.proj .recent i{width:52px;height:52px;flex:0 0 auto}
 .proj .recent b{flex:1;font-size:14px}
 #btnAspect{display:none} /* the shape lives on the Project screen; the name gets the room */
+
+/* exact values */
+.val{font:500 12px/1 var(--mono);font-variant-numeric:tabular-nums;padding:0 2px;min-width:0;height:30px;background:var(--panel2);border-radius:6px;white-space:nowrap;overflow:hidden;text-align:center}
+.row .val{text-align:center}
+.val.wide{font-size:13px;padding:0 10px;height:34px}
+span.val{display:inline-grid;place-items:center;color:var(--muted)}
+.pad{position:absolute;inset:0;z-index:40;background:rgba(0,0,0,.35);display:flex;flex-direction:column;justify-content:flex-end}
+.padbox{background:var(--panel);border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding-block:12px 14px}
+.padhead{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.padval{font:500 24px/1.2 var(--mono);font-variant-numeric:tabular-nums}
+.padsteps,.padkeys{display:grid;gap:6px;margin-bottom:8px}
+.padsteps{grid-template-columns:repeat(4,1fr)}
+.padkeys{grid-template-columns:repeat(3,1fr)}
+.padkeys button{font-size:18px;height:40px}
+.padbox .line button{flex:1;height:42px}
+/* stepping buttons */
+.row.stepper{grid-template-columns:70px minmax(0,1fr)}
+.line.tight{flex-wrap:nowrap;gap:4px;margin:0}
+.line.tight>button{flex:1 1 0;min-width:0;padding:0;height:34px;font-size:12px;white-space:nowrap}
+.line.tight>.val{flex:1.5 1 0;padding:0 2px}
+/* speed graph */
+.graphbox{overflow-x:auto;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:#0d0f13}
+canvas.graph.speed{display:block;max-width:none;touch-action:pan-x;border:0;margin:0;background:transparent}
+.dotnav{justify-content:space-between;align-items:center}
+.row.two{grid-template-columns:44px minmax(0,1fr) 24px minmax(0,1fr)}
+/* clip markers */
+.cmk{position:absolute;top:0;bottom:0;width:22px;margin-left:-11px;padding:0;background:transparent;border:0;border-radius:0;z-index:5;touch-action:none}
+.cmk::before{content:"";position:absolute;left:10px;top:0;bottom:0;width:2px;background:#50c8ff}
+.cmk i{position:absolute;left:5px;bottom:0;width:12px;height:12px;background:#50c8ff;border:1.5px solid #06222e;border-radius:3px 3px 3px 3px}
+.clip.audio .cmk::before,.clip.audio .cmk i{background:#ffe066}
+.cmk.hit::before,.cmk.hit i,.clip.audio .cmk.hit::before,.clip.audio .cmk.hit i{background:#3ee57a}
+.cmk.picked i{outline:2px solid #fff}
+/* line up lists */
+.mcols{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mcol{display:flex;flex-direction:column;gap:4px;max-height:168px;overflow-y:auto;min-width:0}
+.mcol>b{font:600 12px/1.2 var(--ui);color:var(--muted)}
+.mcol button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;flex:0 0 auto;padding:6px 8px}
+.mcol button span{font:500 12px/1 var(--mono)}
+.mcol button small{color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trio,.duo{display:grid;gap:6px;margin:6px 0}
+.trio{grid-template-columns:repeat(3,1fr)} .duo{grid-template-columns:1fr 1fr}
+.trio button,.duo button{min-height:40px;padding:6px 4px}

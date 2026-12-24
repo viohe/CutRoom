@@ -82,7 +82,7 @@ const UI = {
     $('btnRedo').onclick = redo;
     $('btnPlay').onclick = () => Player.toggle();
     $('btnStart').onclick = () => Player.seek(0);
-    $('btnMarker').onclick = () => this.addMarker();
+    $('btnMarker').onclick = () => { const c = clipById(this.sel); if (c && c.type !== 'adjust' && Player.t >= c.start - 1e-3 && Player.t <= clipEnd(c) + 1e-3) Marks.addHere(isSound(c) ? 'audio' : 'video'); else this.addMarker(); };
     $('btnZoomIn').onclick = () => this.zoom(this.pps * 1.6);
     $('btnZoomOut').onclick = () => this.zoom(this.pps / 1.6);
     $('btnProject').onclick = () => Modals.project();
@@ -205,6 +205,7 @@ const UI = {
     });
     el.addEventListener('pointerdown', (e) => this.watchLongPress(e, c.id));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    Marks.flags(el, c);
     this.els.set(c.id, el);
     return el;
   },
@@ -321,6 +322,7 @@ const UI = {
     const pts = [0, Player.t];
     for (const c of P.clips) if (c !== self) pts.push(c.start, clipEnd(c));
     for (const m of P.markers) pts.push(m.t);
+    for (const x of allMarks()) if (x.c !== self) pts.push(x.t);
     return pts;
   },
   snapVal(v, pts) {
@@ -338,7 +340,16 @@ const UI = {
     const rows = [...$('tlContent').querySelectorAll('.track')].map((r) => ({ id: r.dataset.id, rect: r.getBoundingClientRect() }));
     const s0 = tl.scrollLeft;
     let x = x0, y = y0, raf = 0;
-    const paint = () => { el.style.transform = `translate(${x - x0 + tl.scrollLeft - s0}px, ${y - y0}px)`; };
+    /* a clip with markers clicks into place when one of them reaches another marker */
+    const free = !(trackOf(c).main && P.ripple);
+    let snapped = null;
+    const paint = () => {
+      let dx = x - x0 + tl.scrollLeft - s0;
+      const to = free ? Marks.snapStart(c, c.start + dx / this.pps, 10 / this.pps) : null;
+      if (to !== null) { dx = (to - c.start) * this.pps; if (snapped !== to && navigator.vibrate) navigator.vibrate(8); }
+      snapped = to;
+      el.style.transform = `translate(${dx}px, ${y - y0}px)`;
+    };
     const auto = () => { const r = tl.getBoundingClientRect(), v = x < r.left + 34 ? -8 : x > r.right - 34 ? 8 : 0; if (v) { tl.scrollLeft += v; paint(); } raf = requestAnimationFrame(auto); };
     raf = requestAnimationFrame(auto);
     this.drag(pid, (e) => { x = e.clientX; y = e.clientY; paint(); }, (ev) => {
@@ -368,8 +379,8 @@ const UI = {
         let cur = 0;
         for (const o of others) { o.start = cur; cur += o.dur; }
       } else {
-        const pts = this.snapPoints(c), a = this.snapVal(raw, pts), b = this.snapVal(raw + c.dur, pts) - c.dur;
-        c.start = Math.max(0, a !== raw ? a : b);
+        const pts = this.snapPoints(c), a = this.snapVal(raw, pts), b = this.snapVal(raw + c.dur, pts) - c.dur, mk = Marks.snapStart(c, raw, 10 / this.pps);
+        c.start = Math.max(0, mk !== null ? mk : a !== raw ? a : b);
         if (overlaps(tid, c.start, c.dur, c.id)) c.trackId = freeTrack(dest.kind, c.start, c.dur, c.id);
       }
       packMain();
@@ -452,10 +463,10 @@ const UI = {
 
   /* ----- actions ----- */
   /* works while the song plays, so it must not go through edit(), which pauses */
-  addMarker() {
+  addMarker(keep) {
     liveEnd();
     const before = snapshot(), i = P.markers.findIndex((m) => Math.abs(m.t - Player.t) < 0.08);
-    if (i >= 0 && Player.playing) return;
+    if (i >= 0 && (Player.playing || keep)) return;
     if (i >= 0) P.markers.splice(i, 1); else P.markers.push({ t: Player.t, kind: 'user' });
     P.markers.sort((a, b) => a.t - b.t);
     pushHistory(before);
@@ -546,12 +557,12 @@ const UI = {
         panel('media', 'Add', 'add'), panel('music', 'Music', 'music'), panel('sfx', 'Sounds', 'sfx'),
         item('text', 'Text', () => this.addText()), item('pip', 'Overlay', () => this.pick('fileMedia', 'overlay')),
         item('fx', 'Effects', () => this.addAdjust('fx')), item('color', 'Color', () => this.addAdjust('color')),
-        panel('wand', 'Montage', 'montage'), panel('beat', 'Beats', 'beats'), panel('mic', 'Voice', 'voice'),
+        panel('marker', 'Markers', 'marks'), panel('wand', 'Montage', 'montage'), panel('beat', 'Beats', 'beats'), panel('mic', 'Voice', 'voice'),
         item('split', 'Split', () => this.split())
       ];
     } else {
       const a = assetOf(c), audio = trackOf(c).kind === 'audio', video = a && a.kind === 'video';
-      items = [item('back', 'Back', () => this.select(null), 'back'), item('split', 'Split', () => this.split())];
+      items = [item('back', 'Back', () => this.select(null), 'back'), item('split', 'Split', () => this.split()), panel('marker', 'Markers', 'marks'), panel('timing', 'Timing', 'timing')];
       if (c.type === 'text') items.push(panel('text', 'Edit text', 'text'), panel('anim', 'Animate', 'animate'), panel('move', 'Motion', 'transform'), panel('fx', 'Effects', 'fx'));
       else if (c.type === 'adjust') items.push(panel('fx', 'Effects', 'fx'), panel('color', 'Color', 'color'), panel('move', 'Strength', 'transform'));
       else if (audio) items.push(panel('volume', 'Volume', 'volume'), panel('audio', 'Audio FX', 'afx'), panel('speed', 'Speed', 'speed'), panel('beat', 'Beats', 'beats'));
@@ -589,6 +600,7 @@ const UI = {
     this.renderPanel();
   },
   closePanel() {
+    Pad.close();
     liveEnd();
     Voice.stop();
     this.panel = null; this.live = []; this.kfSig = ''; this.sliding = false;

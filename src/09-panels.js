@@ -11,9 +11,17 @@ const kfSignature = (c) => 'k' + Object.values(c.kf).flat().filter((f) => Math.a
 
 function rangeInput(o, label) {
   const input = h('input', { type: 'range', min: o.min, max: o.max, step: o.step, 'aria-label': label });
-  const out = h('output');
+  const out = h('button', { class: 'val', 'aria-label': label + ', tap to type' });
   const fmt = o.fmt || fmtNum;
   const show = () => { const v = o.get(); input.value = v; out.textContent = fmt(v); };
+  out.addEventListener('click', () => {
+    const d = o.disp || (fmt === fmtPct ? { to: (v) => v * 100, from: (v) => v / 100, unit: '%', step: 1 } : { to: (v) => v, from: (v) => v, unit: fmt === fmtSec ? 's' : '', step: o.step });
+    let last = null;
+    liveStart(); UI.sliding = true;
+    Pad.open({ label, value: d.to(o.get()), min: d.to(o.min), max: d.to(o.max), step: d.step, unit: d.unit, def: o.def === undefined ? undefined : d.to(o.def),
+      apply: (v) => { last = d.from(v); if (o.set) o.set(last); out.textContent = fmt(last); input.value = last; Player.dirty = true; },
+      done: () => { UI.sliding = false; if (o.after && last !== null) o.after(last); liveEnd(); $('btnUndo').disabled = !hist.undo.length; saveSoon(); UI.refreshTimeline(); Player.resync(); } });
+  });
   input.addEventListener('input', () => {
     liveStart(); UI.sliding = true;
     const v = parseFloat(input.value);
@@ -36,11 +44,11 @@ function slider(label, o) {
   return h('div', { class: 'row' }, h('label', null, label), r.input, r.out);
 }
 /* a slider with keyframe buttons. `path` may be a function that creates the property on first use */
-function kfRow(c, path, label, min, max, step, fmt, fallback = 0) {
+function kfRow(c, path, label, min, max, step, fmt, fallback = 0, def) {
   const lt = () => clamp(Player.t - c.start, 0, c.dur);
   const peek = () => (typeof path === 'function' ? path(false) : path);
   const make = () => (typeof path === 'function' ? path(true) : path);
-  const r = rangeInput({ min, max, step, fmt, get: () => (peek() ? valAt(c, peek(), lt()) : fallback), set: (v) => setVal(c, make(), lt(), v) }, label);
+  const r = rangeInput({ min, max, step, fmt, def: def !== undefined ? def : fallback, get: () => (peek() ? valAt(c, peek(), lt()) : fallback), set: (v) => setVal(c, make(), lt(), v) }, label);
   const jump = (dir) => {
     /* keyframes outside the clip (left over from a split or trim) still shape it but aren't visited */
     const list = (c.kf[peek()] || []).map((f) => f.t).filter((t) => t >= -0.04 && t <= c.dur + 0.04 && (dir < 0 ? t < lt() - 0.04 : t > lt() + 0.04));
@@ -136,43 +144,6 @@ const RAMPS = {
   flash: ['Flash in', [[0, 6], [0.2, 1], [0.5, 1], [0.8, 1], [1, 1]]]
 };
 let keepLength = false;
-function speedGraph(c) {
-  const W = 680, H = 280, pad = 26, lo = Math.log2(0.1), hi = Math.log2(8);
-  const cv = h('canvas', { class: 'graph', width: W, height: H, 'aria-label': 'Speed curve. Drag a dot up to go faster or down to go slower.' });
-  /* the dots are the curve's own points; extra ones are added on the existing line, so
-     opening the graph and moving one dot leaves the rest of the curve exactly as it was */
-  let times = [0, ...c.sp.map((p) => p[0]).filter((t) => t > 0.001 && t < c.dur - 0.001), c.dur];
-  if (times.length > 12) times = Array.from({ length: 9 }, (_, i) => (i * c.dur) / 8);
-  for (const u of [0.25, 0.5, 0.75]) if (!times.some((t) => Math.abs(t / c.dur - u) < 0.12)) times.push(u * c.dur);
-  const pts = times.sort((a, b) => a - b).map((t) => [t / c.dur, clamp(speedAt(c, t), 0.1, 8)]);
-  const X = (u) => pad + u * (W - pad * 2), Y = (s) => H - pad - ((Math.log2(s) - lo) / (hi - lo)) * (H - pad * 2);
-  const draw = () => {
-    const g = cv.getContext('2d');
-    g.clearRect(0, 0, W, H); g.font = '20px monospace'; g.lineWidth = 2;
-    for (const s of [0.25, 1, 4]) { g.strokeStyle = s === 1 ? '#57627a' : '#2b3342'; g.beginPath(); g.moveTo(pad, Y(s)); g.lineTo(W - pad, Y(s)); g.stroke(); g.fillStyle = '#95a0b4'; g.fillText(s + '×', 4, Y(s) - 5); }
-    g.strokeStyle = '#ffb224'; g.lineWidth = 5; g.beginPath();
-    pts.forEach(([u, s], i) => (i ? g.lineTo(X(u), Y(s)) : g.moveTo(X(u), Y(s)))); g.stroke();
-    g.fillStyle = '#eef1f6';
-    for (const [u, s] of pts) { g.beginPath(); g.arc(X(u), Y(s), 13, 0, TAU); g.fill(); g.fillText(+s.toFixed(1) + '×', clamp(X(u) - 16, 0, W - 50), Y(s) - 32 < 0 ? Y(s) + 20 : Y(s) - 34); }
-  };
-  draw();
-  cv.addEventListener('pointerdown', (ev) => {
-    ev.preventDefault();
-    const r = () => cv.getBoundingClientRect();
-    const px = ((ev.clientX - r().left) / r().width) * W;
-    const i = pts.reduce((best, p, k) => (Math.abs(X(p[0]) - px) < Math.abs(X(pts[best][0]) - px) ? k : best), 0);
-    const y0 = ev.clientY;
-    let moved = false;
-    UI.drag(ev.pointerId, (p) => {
-      if (!moved && Math.abs(p.clientY - y0) < 3) return;
-      moved = true;
-      const y = ((p.clientY - r().top) / r().height) * H;
-      pts[i][1] = Math.pow(2, clamp(lo + ((H - pad - y) / (H - pad * 2)) * (hi - lo), lo, hi));
-      draw();
-    }, (e) => { if (moved && e.type === 'pointerup') edit(() => setSpeedShape(c, pts, keepLength)); else UI.renderPanel(); });
-  });
-  return cv;
-}
 
 /* ---------- beats ---------- */
 function beatSource() {
@@ -426,9 +397,9 @@ const PANELS = {
         i > 0 ? btn('↑', () => move(-1)) : null, i < c.fx.length - 1 ? btn('↓', () => move(1)) : null,
         btn(f.on ? 'On' : 'Off', () => edit(() => { f.on = !f.on; }), f.on ? 'on' : ''),
         btn('Remove', () => edit(() => { c.fx.splice(i, 1); for (const k of Object.keys(c.kf)) if (k.startsWith(`fx.${f.id}.`)) delete c.kf[k]; }))));
-      for (const [key, label, min, max] of d.params) {
+      for (const [key, label, min, max, dflt] of d.params) {
         if (d.choices && d.choices[key]) card.append(h('div', { class: 'row' }, h('label', null, label), h('select', { 'aria-label': label, onchange: (e) => edit(() => { f.p[key] = +e.target.value; }) }, d.choices[key].map((n, j) => h('option', { value: j, selected: j === Math.round(f.p[key]) }, n)))));
-        else card.append(kfRow(c, `fx.${f.id}.${key}`, label, min, max, max - min > 20 ? 1 : 0.01));
+        else card.append(kfRow(c, `fx.${f.id}.${key}`, label, min, max, max - min > 20 ? 1 : 0.01, undefined, 0, dflt));
       }
       if (f.color) card.append(h('div', { class: 'row' }, h('label', null, f.type === 'chroma' ? 'Key color' : 'Color'), h('input', { type: 'color', value: f.color, 'aria-label': 'Color', oninput: (e) => { liveStart(); f.color = e.target.value; Player.dirty = true; }, onchange: () => { liveEnd(); UI.refresh(); saveSoon(); } })));
       if (d.pulse !== undefined) card.append(line(btn('Pulse on beats', () => { edit(() => { f.beat = !f.beat; }); }, f.beat ? 'on' : '')));
@@ -470,13 +441,13 @@ const PANELS = {
   } },
   transform: { title: 'Motion', clip: true, render(b, c) {
     if (c.type === 'adjust') {
-      b.append(note('How strongly this layer changes what is under it.'), kfRow(c, 'opacity', 'Strength', 0, 1, 0.01, fmtPct));
+      b.append(note('How strongly this layer changes what is under it.'), kfRow(c, 'opacity', 'Strength', 0, 1, 0.01, fmtPct, 0, 1));
       return easingSection(b, c);
     }
     b.append(note('You can also drag the picture above, and pinch to resize or rotate.'),
       kfRow(c, 'x', 'Left/right', -1, 1, 0.005, fmtPct), kfRow(c, 'y', 'Up/down', -1, 1, 0.005, fmtPct),
-      kfRow(c, 'scale', 'Scale', 0.05, 4, 0.01, fmtPct), kfRow(c, 'rot', 'Rotate', -180, 180, 1, (v) => Math.round(v) + '°'),
-      kfRow(c, 'opacity', 'Opacity', 0, 1, 0.01, fmtPct),
+      kfRow(c, 'scale', 'Scale', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'rot', 'Rotate', -180, 180, 1, (v) => Math.round(v) + '°'),
+      kfRow(c, 'opacity', 'Opacity', 0, 1, 0.01, fmtPct, 0, 1),
       line(c.type === 'media' ? chips([['cover', 'Fill frame'], ['contain', 'Fit whole']], c.fit, (v) => edit(() => { c.fit = v; })) : null,
         btn('Mirror', () => edit(() => { c.flip = !c.flip; }), c.flip ? 'on' : ''),
         btn('Reset', () => edit(() => { for (const k of ['x', 'y', 'scale', 'rot', 'opacity']) delete c.kf[k]; Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0, opacity: 1, flip: false }); }))),
@@ -485,12 +456,12 @@ const PANELS = {
   } },
   speed: { title: 'Speed', clip: true, render(b, c) {
     if (!hasSource(c)) return b.append(note('Photos, titles and layers have no speed. Drag the yellow handles to change how long they stay.'));
-    const avg = srcLen(c) / c.dur, lg = Math.log2;
-    b.append(slider('Speed', { min: lg(0.1), max: lg(8), step: 0.01, fmt: (v) => +Math.pow(2, v).toFixed(2) + '×', get: () => lg(avg), after: (v) => { const s = Math.pow(2, v); setSpeedShape(c, [[0, s], [1, s]], false); UI.renderPanel(); UI.follow(); UI.updateTime(); Player.dirty = true; } }),
-      chips([[0.25, '0.25×'], [0.5, '0.5×'], [1, 'Normal'], [2, '2×'], [4, '4×']], c.sp.every((p) => Math.abs(p[1] - c.sp[0][1]) < 1e-6) ? c.sp[0][1] : 0, (s) => edit(() => setSpeedShape(c, [[0, s], [1, s]], false))),
-      heading('Speed ramps'), chips(Object.entries(RAMPS).map(([k, v]) => [k, v[0]]), '', (k) => { edit(() => setSpeedShape(c, RAMPS[k][1], keepLength)); preview(c.start, Math.min(c.dur, 6)); }),
+    const avg = srcLen(c) / c.dur, lg = Math.log2, flat = (s) => setSpeedShape(c, [[0, s], [1, s]], false);
+    b.append(slider('Speed', { min: lg(SPEED_MIN), max: lg(SPEED_MAX), step: 0.01, def: 0, fmt: (v) => +Math.pow(2, v).toFixed(2) + '×', disp: { to: (v) => Math.pow(2, v), from: (v) => Math.log2(v), unit: '×', step: 0.05 }, get: () => lg(avg), after: (v) => { flat(Math.pow(2, v)); UI.renderPanel(); UI.follow(); UI.updateTime(); Player.dirty = true; } }),
+      chips([[0.1, '0.1×'], [0.25, '0.25×'], [0.5, '0.5×'], [1, 'Normal'], [2, '2×'], [4, '4×'], [8, '8×']], c.sp.every((p) => Math.abs(p[1] - c.sp[0][1]) < 1e-6) ? c.sp[0][1] : 0, (s) => edit(() => flat(s))),
       line(btn('Keep clip length (stays on the beat)', () => { keepLength = !keepLength; UI.renderPanel(); }, keepLength ? 'on' : '')),
-      speedGraph(c), note(`Length now ${fmtTime(c.dur)}. Drag a dot up for fast, down for slow.`));
+      heading('Speed graph'), Speed.graph(c), note(`Length now ${fmtTime(c.dur)}. Tap the line to add a dot, drag dots up for fast and down for slow.`),
+      heading('Ready-made ramps'), chips(Object.entries(RAMPS).map(([k, v]) => [k, v[0]]), '', (k) => { edit(() => { setSpeedShape(c, RAMPS[k][1], keepLength); delete c.spEdit; }); preview(c.start, Math.min(c.dur, 6)); }));
   } },
   trans: { title: 'Transition', clip: true, render(b, c) {
     const list = clipsOn(c.trackId), prev = list[list.indexOf(c) - 1];
@@ -514,7 +485,7 @@ const PANELS = {
       slider('Length', { min: 0.1, max: 2, step: 0.05, fmt: fmtSec, get: () => c.animDur, set: (v) => { c.animDur = v; } }));
   } },
   volume: { title: 'Volume', clip: true, render(b, c) {
-    b.append(kfRow(c, 'vol', 'Volume', 0, 2, 0.01, fmtPct),
+    b.append(kfRow(c, 'vol', 'Volume', 0, 2, 0.01, fmtPct, 0, 1),
       slider('Fade in', { min: 0, max: 5, step: 0.05, fmt: fmtSec, get: () => c.fadeIn, set: (v) => { c.fadeIn = v; } }),
       slider('Fade out', { min: 0, max: 5, step: 0.05, fmt: fmtSec, get: () => c.fadeOut, set: (v) => { c.fadeOut = v; } }),
       slider('Left/right', { min: -1, max: 1, step: 0.05, get: () => c.pan, set: (v) => { c.pan = v; } }),
@@ -554,6 +525,48 @@ const PANELS = {
       heading('Moments'), chips([['loud', 'Loudest parts'], ['spread', 'Spread out']], MONT.moments, set('moments')),
       note('This replaces what is on the timeline. Undo brings it back.'),
       line(btn('Build my montage', buildMontage, 'primary')));
+  } },
+  marks: { title: 'Markers and sync', render(b) {
+    b.append(h('div', { class: 'trio' }, btn('+ Video', () => Marks.addHere('video'), 'primary'), btn('+ Sound', () => Marks.addHere('audio'), 'primary'), btn('+ Timeline', () => UI.addMarker(true))));
+    const vids = allMarks('video'), snds = allMarks('audio');
+    const nearest = (list) => list.slice().sort((x, y) => Math.abs(x.t - Player.t) - Math.abs(y.t - Player.t))[0];
+    let a = Marks.find(Marks.a), s = Marks.find(Marks.b);
+    if (!a && vids.length) { a = nearest(vids); Marks.a = a.m.id; }
+    if (!s && snds.length) { s = nearest(snds); Marks.b = s.m.id; }
+    const target = s || (P.markers.length ? nearest(P.markers.map((m) => ({ t: m.t }))) : null);
+    if (a && target) {
+      const gap = a.t - target.t, frames = Math.round(Math.abs(gap) * P.fps);
+      b.append(heading('Line them up'), note(frames === 0 ? 'These two are on the same frame.' : `The video marker is ${Math.abs(gap).toFixed(2)}s (${frames} frames) ${gap > 0 ? 'after' : 'before'} the ${s ? 'sound marker' : 'nearest timeline marker'}.`),
+        h('div', { class: 'duo' }, s ? btn('Slide the sound', () => Marks.sync('sound', a, s), 'primary') : null, btn('Slide the video', () => Marks.sync('video', a, target), 'primary'),
+          btn('Slip the footage', () => Marks.sync('slip', a, target)), btn('Bend the speed', () => Marks.sync('bend', a, target))),
+        line(btn('Line up all markers in order', () => Marks.syncAll())));
+    } else b.append(note('Put one marker on the video and one on the sound at the white line, then line them up with one tap.'));
+    const sel = Marks.find(Marks.sel);
+    if (sel) {
+      b.append(heading(`Selected marker, on ${isSound(sel.c) ? 'the sound' : 'the video'}`),
+        stepper('Move it', (d) => Marks.setTime(sel.m.id, sel.t + d), numButton('Marker time', { value: sel.t, min: sel.c.start, max: clipEnd(sel.c), step: frameDur(), unit: 's', commit: (v) => { sel.m.s = srcTime(sel.c, v - sel.c.start); } })),
+        line(btn('Go to it', () => { Player.seek(sel.t); UI.renderPanel(); }), btn('Bring to white line', () => Marks.setTime(sel.m.id, Player.t)), btn('Delete', () => Marks.remove(sel.m.id), 'danger')));
+    }
+    const column = (title, list, current, choose) => h('div', { class: 'mcol' }, h('b', null, title), list.length ? list.map((x, i) => h('button', { class: x.m.id === current ? 'on' : '', onclick: () => { choose(x.m.id); Marks.sel = x.m.id; Player.seek(x.t); UI.refreshTimeline(); UI.renderPanel(); } }, h('span', null, `${i + 1}. ${fmtTime(x.t)}`), h('small', null, shortName(x.c)))) : h('p', { class: 'note' }, 'None yet'));
+    if (vids.length || snds.length) b.append(heading('Which two'), h('div', { class: 'mcols' }, column('Video', vids, Marks.a, (v) => { Marks.a = v; }), column('Sound', snds, Marks.b, (v) => { Marks.b = v; })));
+    b.append(line(btn('Mark every beat of the sound', () => Marks.beats())),
+      note('Drag a flag on the timeline to move it. Flags turn green on the same frame. Nothing here cuts a clip: Slide moves it, Slip changes which footage shows, Bend changes speed so the moment arrives on time.'));
+  } },
+  timing: { title: 'Timing', clip: true, render(b, c) {
+    const move = (start) => edit(() => { Marks.place(c, start); packMain(); });
+    const trim = (edge, d) => edit(() => { const n = trimClip(c, edge, d); if (edge === 'start' && trackOf(c).main && P.ripple) n.start = c.start; else if (edge === 'start' && n.start < 0) return; Object.assign(c, n); packMain(); resolveOverlap(c); });
+    const at = (label, value, fn, o) => numButton(label, { value, step: frameDur(), unit: 's', commit: fn, ...o });
+    b.append(note('Move and trim by exact amounts. Trimming only hides footage, so it can always be brought back.'),
+      stepper('Position', (d) => move(c.start + d), at('Starts at', c.start, (v) => { Marks.place(c, v); packMain(); }, { min: 0, max: Math.max(600, projectDuration() * 2) })),
+      stepper('Start trim', (d) => trim('start', d), h('span', { class: 'val wide off' }, fmtTime(c.start))),
+      stepper('End trim', (d) => trim('end', d), h('span', { class: 'val wide off' }, fmtTime(clipEnd(c)))),
+      h('div', { class: 'row' }, h('label', null, 'Length'), at('Length', c.dur, (v) => { const n = trimClip(c, 'end', v - c.dur); Object.assign(c, n); packMain(); resolveOverlap(c); }, { min: 0.1, max: hasSource(c) ? c.dur + Math.max(0, assetOf(c).duration - c.srcIn - srcLen(c)) / Math.max(0.1, speedAt(c, c.dur)) : 600 })));
+    if (hasSource(c)) {
+      const room = Math.max(0, assetOf(c).duration - srcLen(c));
+      const slip = (v) => { c.srcIn = clamp(v, 0, room); };
+      b.append(stepper('Slip', (d) => edit(() => slip(c.srcIn + d)), at('Footage starts at', c.srcIn, slip, { min: 0, max: room })),
+        note('Slip keeps the clip where it is and changes which part of the footage plays.'));
+    }
   } },
   voice: { title: 'Voiceover', render(b) {
     b.append(note('Recording starts at the white line. Headphones keep the video’s sound out of your mic.'),

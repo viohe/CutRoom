@@ -40,6 +40,7 @@ const ICONS = {
   reverse: 'M11 6l-7 6 7 6zM20 6l-7 6 7 6z', freeze: 'M12 3v18M4 7.500l16 9M20 7.500l-16 9',
   marker: 'M6 21V4h12l-3 4 3 4H6', diamond: 'M12 4l8 8-8 8-8-8z', left: 'M14 7l-5 5 5 5', right: 'M10 7l5 5-5 5',
   pip: 'M3 5h18v14H3zM12 11h7v6h-7z', edit: 'M4 20h4L19 9l-4-4L4 16z', flip: 'M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z',
+  timing: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
   audio: 'M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z'
 };
 function icon(name, filled) {
@@ -110,7 +111,8 @@ function integrate(c, a, b) {
   for (const p of c.sp) if (p[0] > a && p[0] < b) cuts.push(p[0]);
   cuts.push(b);
   let s = 0;
-  for (let i = 1; i < cuts.length; i++) s += ((speedAt(c, cuts[i - 1]) + speedAt(c, cuts[i])) / 2) * (cuts[i] - cuts[i - 1]);
+  /* the middle of a straight piece is its average, and this stays exact across a sudden jump */
+  for (let i = 1; i < cuts.length; i++) s += speedAt(c, (cuts[i - 1] + cuts[i]) / 2) * (cuts[i] - cuts[i - 1]);
   return s;
 }
 const srcOffset = (c, t) => (t >= 0 ? integrate(c, 0, t) : -integrate(c, t, 0));
@@ -130,7 +132,7 @@ function trimmedStart(c, delta) {
   const n = clone(c);
   n.start = c.start + delta; n.dur = c.dur - delta;
   n.sp = shiftPts(c.sp, -delta); n.kf = shiftKf(c.kf, -delta);
-  if (hasSource(c) && !c.reverse) n.srcIn = c.srcIn + srcOffset(c, delta);
+  if (!c.reverse) n.srcIn = c.srcIn + srcOffset(c, delta); // also keeps a title's markers in place
   return n;
 }
 function trimmedEnd(c, newDur) {
