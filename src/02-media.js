@@ -114,7 +114,10 @@ async function loadRuntime(meta, blob) {
       v.removeAttribute('src'); v.load();
       if (!meta.width) throw new Error('no picture found in this video');
     }
-    const found = await openAudio(blob);
+    if (meta.kind === 'video') MEDIA.set(meta.id, rt); // the picture can show while the sound is read
+    let found = null;
+    try { found = await withTimeout(openAudio(blob), 60000, 'reading the sound'); }
+    catch (e) { if (meta.kind === 'audio') throw e; Loader.note('sound: ' + e.message); }
     if (found) { Object.assign(rt, found); if (meta.kind === 'audio') meta.duration = rt.lazy ? rt.lazy.duration : rt.audio.duration; }
     else if (meta.kind === 'audio') throw new Error('this audio format can’t be decoded here');
     meta.hasAudio = !!found;
@@ -138,12 +141,7 @@ async function addAsset(blob, name, kind) {
 async function keepMedia(meta, blob) {
   if (Saver.off) { meta.unsaved = true; return false; }
   try {
-    try { await Store.put('blobs', meta.id, blob); }
-    catch (e) {
-      /* some iOS versions can't store a File straight from the picker: copy it first */
-      if (!/Unknown|DataClone/.test(e.name) || blob.size > 300e6) throw e;
-      await Store.put('blobs', meta.id, new Blob([await blob.arrayBuffer()], { type: blob.type }));
-    }
+    await Files.put(meta.id, blob);
     delete meta.unsaved;
     return true;
   } catch (e) {

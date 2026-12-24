@@ -71,7 +71,7 @@ async function cleanupStorage() {
     const texts = [JSON.stringify(P)];
     for (const k of await Store.keys('kv')) if (/^(project|damaged-)/.test(String(k))) texts.push(String(await Store.get('kv', k)));
     const used = (id) => texts.some((s) => s.includes(id));
-    for (const id of await Store.keys('blobs')) if (!used(id)) await Store.del('blobs', id);
+    for (const id of await Store.keys('blobs')) if (!used(String(id).split('#')[0])) await Store.del('blobs', id);
     for (const k of await Store.keys('kv')) if (String(k).startsWith('lut:') && !used(String(k).slice(4))) await Store.del('kv', k);
   } catch (e) { /* leftovers only take up space; they are retried next time */ }
 }
@@ -119,6 +119,7 @@ const Modals = {
         heading('Projects'), line(btn('New project', () => { this.close(); Projects.fresh(); })),
         saved,
         heading('No sound?'), this.soundTest(),
+        heading('Something broken?'), this.problemReport(),
         note('Your project and clips are saved in this browser on this phone only. iOS can clear that storage, so export the videos you want to keep.'),
         h('claude-share'));
     });
@@ -135,6 +136,14 @@ const Modals = {
     return h('div', null, line(
       btn('Beep A', async () => { AudioEngine.audition(tone()); await sleep(300); show(); }),
       btn('Beep B', () => { const a = new Audio(URL.createObjectURL(wavBlob(tone()))); a.play().catch((e) => { report.textContent = 'Beep B was blocked: ' + e.message; }); })), report);
+  },
+  /* what happened on this phone, to paste into a message to Claude */
+  problemReport() {
+    const box = h('textarea', { rows: 5, readonly: true, 'aria-label': 'Problem report', hidden: true });
+    return h('div', null, line(btn('Copy a problem report', async () => {
+      box.value = Loader.report(); box.hidden = false;
+      try { await navigator.clipboard.writeText(box.value); UI.toast('Copied. Paste it to Claude.'); } catch (e) { box.select(); UI.toast('Press and hold the text to copy it'); }
+    })), box);
   },
   async fillProjects(box) {
     let list = [];
@@ -155,6 +164,7 @@ const Modals = {
   },
   export() {
     if (!projectDuration()) return UI.toast('Add something to the timeline first');
+    if (Loader.busy) return UI.toast('Still loading your files. Try again in a moment.');
     const opt = { res: 1080, fps: P.fps, quality: 'standard' };
     const draw = () => this.open('Export', (b) => {
       const [w, ht] = exportSize(opt.res);
@@ -239,20 +249,12 @@ function readProject(text) {
   p.markers = (Array.isArray(raw.markers) ? raw.markers : []).filter((m) => m && Number.isFinite(m.t)).sort((a, b) => a.t - b.t);
   return p;
 }
+/* shows the project at once; its files arrive behind it */
 async function loadProject(p) {
   P = p;
-  UI.busy('Opening your project');
-  for (const meta of Object.values(P.assets)) {
-    try {
-      const blob = await Store.get('blobs', meta.id);
-      if (blob) await loadRuntime(meta, blob);
-    } catch (e) { console.warn('could not load', meta.name, e); } // shown as missing on the timeline
-  }
-  for (const c of P.clips) for (const f of c.fx) if (f.type === 'lut' && !LUTS.has(f.lut)) {
-    try { const l = await Store.get('kv', 'lut:' + f.lut); if (l) LUTS.set(f.lut, l); } catch (e) { /* the look is skipped */ }
-  }
-  const missing = Object.values(P.assets).filter((a) => !MEDIA.has(a.id));
-  if (missing.length) { Saver.media = `${missing.length} ${missing.length === 1 ? 'file is' : 'files are'} missing. Tap Add and pick ${missing.length === 1 ? 'it' : 'them'} again to reconnect.`; UI.saveState(); }
+  Player.t = clamp(P.at || 0, 0, projectDuration());
+  UI.refresh();
+  Loader.start(P);
 }
 /* a question that must be answered before anything else happens */
 function startChoice(title, text, choices) {
@@ -285,8 +287,11 @@ async function openStorage() {
     const id = await Store.get('kv', 'current');
     const text = id ? await Store.get('kv', 'project:' + id) : undefined;
     if (text !== undefined) {
-      await loadProject(readProject(text));
-      Player.t = clamp(P.at || 0, 0, projectDuration());
+      const project = readProject(text);
+      /* the last attempt to open this never finished: ask instead of trying forever */
+      const again = Loader.marked() !== project.id || await startChoice('Your project didn’t finish opening', 'It is still saved. You can try it again, or start a new project and open this one later from the project button.',
+        [['Try again', true, 'primary'], ['Start a new project', false]]);
+      if (again) await loadProject(project); else Loader.mark(null);
     }
     Projects.others = (await Projects.list()).some((x) => x.p.id !== P.id);
     cleanupStorage();
@@ -316,6 +321,7 @@ async function main() {
     Promise.all(Object.keys(FONTS).map((f) => document.fonts.load(`${FONT_WEIGHT[f] || 400} 40px '${f}'`).catch(() => {}))).then(redraw);
     document.fonts.addEventListener('loadingdone', redraw);
   }
+  for (const type of ['touchend', 'click']) document.addEventListener(type, () => Loader.wake(), { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
     Soundtrack.later();

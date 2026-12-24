@@ -46,6 +46,7 @@ async function importFiles(files, role) {
       const kind = role === 'music' || role === 'library-audio' ? 'audio' : kindOfFile(f);
       const base = f.name.replace(/\.[^.]+$/, '');
       /* a file that went missing from storage: picking it again reconnects its clips */
+      await Loader.done; // never mistake a file that is still loading for a lost one
       const lost = Object.values(P.assets).find((a) => !MEDIA.has(a.id) && a.kind === kind && a.name === base);
       if (lost) { await loadRuntime(lost, f); await keepMedia(lost, f); relinked++; continue; }
       const meta = await addAsset(f, base, kind);
@@ -220,7 +221,7 @@ const UI = {
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(ht * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(ht * dpr); }
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, ht);
-    const mid = $('timeline').scrollLeft / this.pps, step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * this.pps >= 52) || 300;
+    const mid = this.gliding ? Player.t : $('timeline').scrollLeft / this.pps, step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * this.pps >= 52) || 300;
     g.fillStyle = '#95a0b4'; g.font = '10px "IBM Plex Mono", monospace'; g.textBaseline = 'top';
     for (let i = Math.floor((mid - w / 2 / this.pps) / (step / 5)); i * (step / 5) <= mid + w / 2 / this.pps; i++) {
       const t = (i * step) / 5, x = w / 2 + (t - mid) * this.pps;
@@ -232,14 +233,29 @@ const UI = {
     g.fillStyle = '#ff6a55';
     for (const m of P.markers) { const x = w / 2 + (m.t - mid) * this.pps; if (x > -3 && x < w + 3) g.fillRect(x - 1.5, ht - 5, 3, 5); }
   },
+  /* While playing, the strip is slid with a transform, which the phone's graphics chip does
+     without repainting every thumbnail. Scrolling takes over again the moment it stops. */
   follow() {
-    const tl = $('timeline'), x = Player.t * this.pps;
-    this.expect = x;
-    if (Math.abs(tl.scrollLeft - x) >= 0.5) tl.scrollLeft = x;
+    const tl = $('timeline'), content = $('tlContent'), x = Player.t * this.pps;
+    if (Player.playing && !this.gesture) {
+      if (!this.gliding) { this.gliding = true; content.classList.add('gliding'); }
+      const at = tl.scrollLeft, shift = at - x;
+      this.expect = at;
+      content.style.transform = `translate3d(${shift}px,0,0)`;
+      for (const l of content.getElementsByClassName('label')) l.style.transform = `translateX(${-shift}px)`;
+    } else {
+      if (this.gliding) {
+        this.gliding = false; content.classList.remove('gliding'); content.style.transform = '';
+        for (const l of content.getElementsByClassName('label')) l.style.transform = '';
+      }
+      this.expect = x;
+      if (Math.abs(tl.scrollLeft - x) >= 0.5) tl.scrollLeft = x;
+    }
     this.drawRuler();
   },
   updateTime() {
-    $('tc').replaceChildren(fmtTime(Player.t), h('span', null, ' / ' + fmtTime(projectDuration())));
+    const now = fmtTime(Player.t), total = ' / ' + fmtTime(projectDuration()), tc = $('tc');
+    if (tc.textContent !== now + total) tc.replaceChildren(now, h('span', null, total));
     if (this.sliding) return;
     for (const f of this.live) f();
     if (this.kfSig && !Player.playing) { const c = clipById(this.sel); if (c && kfSignature(c) !== this.kfSig) this.renderPanel(); }
@@ -486,8 +502,10 @@ const UI = {
   },
   detachAudio(c) {
     edit(() => {
-      P.clips.push(makeClip({ assetId: c.assetId, trackId: freeTrack('audio', c.start, c.dur), start: c.start, dur: c.dur, srcIn: c.srcIn, sp: clone(c.sp), reverse: c.reverse, vol: c.vol, voice: true,
-        kf: c.kf.vol ? { vol: clone(c.kf.vol) } : {}, fadeIn: c.fadeIn, fadeOut: c.fadeOut, pan: c.pan, afx: clone(c.afx), pitch: c.pitch, duck: c.duck }));
+      const sound = makeClip({ assetId: c.assetId, trackId: freeTrack('audio', c.start, c.dur), start: c.start, dur: c.dur, srcIn: c.srcIn, sp: clone(c.sp), reverse: c.reverse, vol: c.vol, voice: true,
+        kf: c.kf.vol ? { vol: clone(c.kf.vol) } : {}, fadeIn: c.fadeIn, fadeOut: c.fadeOut, pan: c.pan, afx: clone(c.afx), pitch: c.pitch, duck: c.duck });
+      P.clips.push(sound);
+      this.sel = sound.id; // the next thing anyone does is to the sound
       c.muted = true;
     });
     this.toast('Sound moved to an audio track');

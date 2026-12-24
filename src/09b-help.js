@@ -37,7 +37,7 @@ LINING MUSIC UP WITH VIDEO
 Play the song and tap the flag on each moment that matters, or use Beats > Find the beats. Then drag clips, trim handles or titles near a marker and they snap to it, or use "Snap my cuts to beats".
 
 PROJECT SCREEN (tap the project name)
-Name, shape (9:16, 16:9, 1:1, 4:5), frame rate 30 or 60, Magnetic main track (main clips close gaps by themselves), New project, the list of earlier projects with Open and Delete, and "No sound?" test beeps.
+Name, shape (9:16, 16:9, 1:1, 4:5), frame rate 30 or 60, Magnetic main track (main clips close gaps by themselves), New project, the list of earlier projects with Open and Delete, "No sound?" test beeps, and "Copy a problem report" to send if something is broken.
 
 SAVING
 Work saves by itself on this phone. Reopening Cutroom returns to the project that was open. A first visit starts empty. iOS can clear browser storage, so export anything important. If a yellow or red notice says a file is missing, tap Add and pick the same file again to reconnect it.
@@ -52,9 +52,35 @@ NOT IN CUTROOM (say so plainly, never invent a feature)
 120 fps or higher export, upscaling or AI enhancement, motion tracking, automatic captions, background removal without a green screen, pen-tool masks, 3D, multi-camera editing, stickers library, cloud sync between devices.
 `;
 
+const DEMO_RULES = `
+When the question is about doing something in Cutroom, you can also demonstrate it: the app dims the screen, spotlights each control and works it while the person watches. After your short written answer, add a line containing only DEMO: and then a JSON array of steps, nothing after it. Each step is {"do":..., "say":"one short caption"} plus:
+- {"do":"select","clip":"video"|"photo"|"title"|"audio"|"any"|"selected"} selects a clip. Do this before any clip tool.
+- {"do":"tool","label":"Volume"} taps a bottom toolbar button, by its exact name. It closes any open panel by itself.
+- {"do":"tap","label":"Echo"} taps a button inside the open panel or screen, or Undo, Redo, Export, Marker, Project, Shape, Done. Use the exact words on the button. Never tap a button that is only meant to switch something off.
+- {"do":"slider","label":"Volume","value":0.5} moves a slider in the open panel. Percent sliders take 1 for 100%. Speed takes the times value, such as 0.5.
+- {"do":"type","text":"My title"} types into the Text panel.
+- {"do":"seek","seconds":4} moves the white line.
+- {"do":"point","label":"trim handle"} only shows a control. {"do":"you","label":"Play"} asks the person to tap it: use it for Play, choosing files, Record, Export video and Save video.
+- {"do":"deselect"} returns to the main tools.
+Example, for taking the sound off a video and adding echo:
+DEMO:
+[{"do":"select","clip":"video","say":"Start by tapping your video clip."},{"do":"tool","label":"Volume","say":"Open Volume."},{"do":"tap","label":"Separate the sound","say":"This moves the sound to its own track."},{"do":"tool","label":"Audio FX","say":"The new sound clip is selected. Open Audio FX."},{"do":"tap","label":"Echo","say":"Tap Echo to add it."},{"do":"slider","label":"Echo","value":0.5,"say":"This sets how strong it is."},{"do":"you","label":"Done","say":"tap Done to close the panel."}]
+Leave DEMO out when the question is not about doing something in the app, or when Cutroom cannot do it. If the person asks for a specific value or effect, use it.`;
+
 const HELP_RULES = () => `You are the help assistant inside Cutroom, a video editor for iPhone. Answer questions about how to use Cutroom using only the guide below. Give short, plain steps with the exact button names, in plain text without markdown. If something is not in the guide, say Cutroom can't do that yet and suggest the closest thing it can do. If the question has nothing to do with editing video, say you can only help with Cutroom.
 
-<guide>${GUIDE}</guide>`;
+<guide>${GUIDE}</guide>
+${DEMO_RULES}`;
+
+/* the written answer and, if there is one, the list of demo steps after it */
+function splitAnswer(text) {
+  const at = text.search(/^[ \t*]*DEMO:/m);
+  if (at < 0) return { words: text.trim(), steps: [] };
+  let steps = [];
+  const rest = text.slice(at), a = rest.indexOf('['), b = rest.lastIndexOf(']');
+  if (a >= 0 && b > a) { try { steps = Tutor.parse(JSON.parse(rest.slice(a, b + 1))); } catch (e) { console.warn('demo steps', e); } }
+  return { words: text.slice(0, at).trim(), steps };
+}
 
 const Help = {
   sample: null, turns: [], ctl: null,
@@ -63,14 +89,16 @@ const Help = {
   context() {
     const c = clipById(UI.sel), a = c && assetOf(c);
     const kind = !c ? 'nothing' : c.type === 'text' ? 'a title' : c.type === 'adjust' ? 'an adjustment layer' : a ? `a ${a.kind} clip` : 'a clip';
-    return `(Right now: ${P.clips.length} items on the timeline, ${kind} selected.)`;
+    const count = (f) => P.clips.filter(f).length, of = (k) => count((x) => assetOf(x) && assetOf(x).kind === k && trackOf(x).kind === 'video');
+    return `(Right now: the timeline has ${of('video')} video clips, ${of('image')} photos, ${count((x) => trackOf(x).kind === 'audio')} sound clips and ${count((x) => x.type === 'text')} titles; ${P.markers.length} markers; ${kind} selected.)`;
   },
   open() {
     Modals.open('Ask about Cutroom', (b) => {
       const log = h('div', { class: 'chat', 'aria-live': 'polite' });
       const box = h('textarea', { rows: 2, id: 'askBox', placeholder: 'How do I…', 'aria-label': 'Your question' });
       const bubble = (role, text) => { const el = h('div', { class: 'msg ' + role }, text); log.append(el); el.scrollIntoView({ block: 'nearest' }); return el; };
-      for (const t of this.turns) bubble(t.role === 'user' ? 'me' : 'ai', t.shown);
+      const showMe = (steps) => { if (steps && steps.length) { const b2 = btn('Show me and do it', () => Tutor.start(steps), 'primary showme'); log.append(b2); b2.scrollIntoView({ block: 'nearest' }); } };
+      for (const t of this.turns) { bubble(t.role === 'user' ? 'me' : 'ai', t.shown); showMe(t.steps); }
       const send = btn('Ask', () => ask(box.value), 'primary');
       const ideas = h('div', { class: 'line' }, ['How do I cut to the beat?', 'How do I slow down part of a clip?', 'How do I add text that animates?', 'How do I save to Photos?'].map((q) => btn(q, () => ask(q))));
       const ask = async (question) => {
@@ -86,9 +114,11 @@ const Help = {
         this.ctl = new AbortController();
         try {
           const { text } = await sample([{ role: 'user', content: HELP_RULES() }, ...past, { role: 'user', content }],
-            { cache: false, signal: this.ctl.signal, onText: ({ text }) => { answer.textContent = text; answer.scrollIntoView({ block: 'nearest' }); } });
-          answer.textContent = text;
-          this.turns.push({ role: 'user', content, shown: question }, { role: 'assistant', content: text, shown: text });
+            { cache: false, signal: this.ctl.signal, onText: ({ text }) => { answer.textContent = splitAnswer(text).words || 'Thinking…'; answer.scrollIntoView({ block: 'nearest' }); } });
+          const { words, steps } = splitAnswer(text);
+          answer.textContent = words || 'Here’s how. Tap the button to watch.';
+          this.turns.push({ role: 'user', content, shown: question }, { role: 'assistant', content: text, shown: answer.textContent, steps });
+          showMe(steps);
         } catch (e) {
           const why = { not_granted: 'You turned the AI helper off for this page. Allow it in the page’s permissions to ask questions.', rate_limited: 'Too many questions at once. Wait a minute and ask again.' };
           answer.textContent = why[e.code] || 'The answer didn’t come through. Check your connection and ask again.';
@@ -97,7 +127,7 @@ const Help = {
         this.ctl = null; send.disabled = false;
       };
       ideas.hidden = this.turns.length > 0;
-      b.append(note('Ask how to do anything or where to find it. Answers come from Claude and use your Claude usage.'), ideas, log, h('div', { class: 'askrow' }, box, send));
+      b.append(note('Ask how to do anything. Claude answers, and can show you by doing it on your screen. This uses your Claude usage.'), ideas, log, h('div', { class: 'askrow' }, box, send));
     });
   }
 };

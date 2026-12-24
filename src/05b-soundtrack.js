@@ -17,7 +17,7 @@ const Soundtrack = {
   },
   /* everything that changes what is heard */
   signature() {
-    const clips = P.clips.filter(audible).map((c) => [c.assetId, c.trackId, c.start, c.dur, c.srcIn, c.sp, !!c.reverse, c.vol, c.kf.vol, c.fadeIn, c.fadeOut, c.pan, c.afx, c.pitch, c.duck, MEDIA.has(c.assetId)]);
+    const clips = P.clips.filter(audible).map((c) => [c.assetId, c.trackId, c.start, c.dur, c.srcIn, c.sp, !!c.reverse, c.vol, c.kf.vol, c.fadeIn, c.fadeOut, c.pan, c.afx, c.pitch, c.duck, ((r) => !!(r && (r.audio || r.lazy)))(MEDIA.get(c.assetId))]);
     return JSON.stringify([P.id, projectDuration(), clips, P.markers.map((m) => m.t)]);
   },
   ready() { return this.sig === this.signature(); },
@@ -55,6 +55,15 @@ const Soundtrack = {
     const old = this.url;
     this.url = url; this.sig = sig;
     if (old) { if (this.el && this.el.src === old) { this.el.removeAttribute('src'); this.el.load(); } URL.revokeObjectURL(old); }
+    if (!Player.playing) this.cue(Player.t);
+  },
+  /* have the file loaded and wound to the white line, so the next tap starts at once */
+  cue(t) {
+    const el = this.el;
+    if (!el || !this.url || !this.on) return;
+    if (el.src !== this.url) { el.loop = false; el.src = this.url; el.load(); }
+    const seek = () => { if (!Player.playing && Math.abs(el.currentTime - t) > 0.03) el.currentTime = t; };
+    if (el.readyState >= 1) seek(); else el.addEventListener('loadedmetadata', seek, { once: true });
   },
   /* prepare the next tap's sound once editing pauses */
   later() {
@@ -64,14 +73,14 @@ const Soundtrack = {
       if (Player.playing || UI.sliding || UI.gesture || Exporter.running || Voice.rec) return this.later();
       if (projectDuration() > 900) return; // very long edits render when Play is tapped
       this.build().catch((e) => console.warn('soundtrack', e));
-    }, 900);
+    }, 250);
   },
   /* starts the rendered mix at time t; resolves false when the phone refuses */
   start(t) {
     const el = this.element();
     el.loop = false;
     if (el.src !== this.url) el.src = this.url;
-    const seek = () => { el.currentTime = t; };
+    const seek = () => { if (Math.abs(el.currentTime - t) > 0.03) el.currentTime = t; };
     if (el.readyState >= 1) seek(); else el.addEventListener('loadedmetadata', seek, { once: true });
     return el.play().then(() => true, (e) => { console.warn('soundtrack blocked', e); return false; });
   },

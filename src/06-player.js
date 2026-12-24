@@ -177,14 +177,15 @@ const Player = {
       if (failed || !Soundtrack.url) return this.fallBack('Couldn’t prepare the sound. Press play again.');
       started = Soundtrack.start(this.t);
     }
+    /* the picture starts at once; the clock settles onto the sound as it comes in */
+    this.startT = this.t; this.startPerf = performance.now();
+    this.armed = true;
     const ok = await started;
     if (token !== this.token) return;
     if (!ok) {
       if (!Soundtrack.el.error) { this.pause(); return UI.toast('Press play again to start the sound'); }
       return this.fallBack('Press play again');
     }
-    this.startT = this.t; this.startPerf = performance.now();
-    this.armed = true;
   },
   /* the file route failed: use live audio from the next tap on */
   fallBack(message) { this.pause(); Soundtrack.broken = true; UI.toast(message); },
@@ -193,7 +194,8 @@ const Player = {
     this.token++; this.playing = false; this.armed = false;
     AudioEngine.stop(); Soundtrack.stop(); Pool.pauseAll();
     this.dirty = true;
-    UI.playState(); UI.updateTime();
+    UI.playState(); UI.follow(); UI.updateTime();
+    Soundtrack.cue(this.t);
   },
   toggle() { if (this.playing) this.pause(); else this.play(); },
   seek(t) {
@@ -201,6 +203,7 @@ const Player = {
     this.t = clamp(t, 0, projectDuration());
     this.preview = null; this.dirty = true;
     UI.follow(); UI.updateTime();
+    Soundtrack.cue(this.t);
   },
   clock() {
     if (this.useEl) {
