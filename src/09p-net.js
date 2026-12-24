@@ -97,8 +97,8 @@ const Net = {
       const send = (t, event, payload) => { const ref = String(++this.n); if (ws.readyState === 1) ws.send(JSON.stringify({ topic: t, event, payload, ref, join_ref: joined || ref })); return ref; };
       ws.onopen = async () => {
         let token; try { token = await Net.token(); } catch (e) { return ws.close(); }
-        joined = send(topic, 'phx_join', { config: { broadcast: { ack: false, self: false }, presence: { key: '' }, postgres_changes: [], private: true }, access_token: token });
-        this.beat = setInterval(async () => { send('phoenix', 'heartbeat', {}); try { const t = await Net.token(); if (t && t !== token) { token = t; send(topic, 'access_token', { access_token: t }); } } catch (e) { /* next time */ } }, 25000);
+        joined = send(topic, 'phx_join', { config: { broadcast: { ack: false, self: false }, presence: { enabled: false, key: '' }, postgres_changes: [], private: true }, access_token: token });
+        this.beat = setInterval(async () => { send('phoenix', 'heartbeat', {}); try { const t = await Net.token(); if (t && t !== token) { token = t; send(topic, 'access_token', { access_token: t }); } } catch (e) { /* next time */ } }, 20000);
       };
       ws.onmessage = (m) => {
         let d; try { d = JSON.parse(m.data); } catch (e) { return; }
