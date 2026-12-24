@@ -52,13 +52,19 @@ end $$;
 create function public.trash_list() returns jsonb language sql stable security definer set search_path = '' as $$ select coalesce(jsonb_agg(jsonb_build_object('id', id, 'bucket', bucket, 'path', path)), '[]') from (select * from app.trash order by id limit 200) t $$;
 create function public.trash_done(p_ids bigint[]) returns void language sql security definer set search_path = '' as $$ delete from app.trash where id = any(p_ids) $$;
 
--- the name an email or @username signs in under. Unknown ones get an answer too, so nothing is given away.
-create function public.sign_in_name(p_login text) returns text language plpgsql stable security definer set search_path = '' as $$
-declare l text := btrim(coalesce(p_login, '')); a text;
+-- Signing in: an email or @username, and the password. Only when they match does it say which address the sign-in
+-- service knows the account by, so nobody can use it to find out whose email belongs to which username.
+create function public.sign_in_name(p_login text, p_password text) returns text language plpgsql volatile security definer set search_path = '' as $$
+declare l text := btrim(coalesce(p_login, '')); a text; h text; c text := app.caller();
 begin
-  if position('@' in l) > 1 then return app.address(l); end if;
-  select u.email into a from app.profiles p join auth.users u on u.id = p.id where p.handle = app.clean_handle(l);
-  return coalesce(a, app.address('?' || l));
+  if c <> '' then perform app.slow(c, 'login', 60, interval '1 hour'); end if;
+  perform app.slow(lower(l), 'login', 40, interval '1 hour');
+  if position('@' in l) > 1 then select email, encrypted_password into a, h from auth.users where email = app.address(l);
+  else select u.email, u.encrypted_password into a, h from app.profiles p join auth.users u on u.id = p.id where p.handle = app.clean_handle(l); end if;
+  -- an account that isn't there takes just as long to say no
+  h := coalesce(h, '$2a$10$abcdefghijklmnopqrstuuJ0Zl0m1qk1b8u1Yb2c3d4e5f6g7h8i9');
+  if extensions.crypt(coalesce(p_password, ''), h) is distinct from h or a is null then perform app.fail('That email or username and password don’t match.'); end if;
+  return a;
 end $$;
 create function public.handle_free(p_handle text) returns jsonb language sql stable security definer set search_path = '' as $$ select jsonb_build_object('handle', app.clean_handle(p_handle), 'why', app.handle_problem(app.clean_handle(p_handle), auth.uid())) $$;
 
@@ -134,7 +140,7 @@ create function public.made_edit(p_key text, p_secs real) returns void language 
 declare u uuid := app.me();
 begin
   if char_length(p_key) not between 8 and 80 or p_secs < 1 then return; end if;
-  if (select count(*) from app.edits where who = u and at > now() - interval '1 day') >= 40 then return; end if;
+  if (select count(*) from app.edits where who = u and at > now() - interval '1 day') >= 12 then return; end if;
   insert into app.edits (who, key, secs) values (u, p_key, p_secs) on conflict do nothing;
   if found then update app.stats set edits = edits + 1 where who = u; perform app.rank(u); end if;
 end $$;
@@ -332,11 +338,13 @@ create function public.viewed(p_id bigint, p_viewer text default null) returns v
 declare u uuid := auth.uid(); v text := coalesce(u::text, 'x' || left(regexp_replace(coalesce(p_viewer, ''), '[^A-Za-z0-9]', '', 'g'), 40)); r app.posts; fresh boolean;
 begin
   if char_length(v) < 9 then return; end if;
+  if u is null and app.caller() <> '' then perform app.slow(app.caller(), 'view', 300, interval '1 hour'); end if;
   select * into r from app.posts where id = p_id;
   if not found or not app.can_see(r, u) or r.who = u then return; end if;
   insert into app.views as x (post, viewer) values (p_id, v) on conflict (post, viewer) do update set n = x.n + 1, at = now() where x.at < now() - interval '10 minutes' and x.n < 50;
   if not found then return; end if;
   update app.posts set views = views + 1 where id = p_id;
+  if u is null then return; end if; -- only people with an account count toward someone's level
   update app.stats set views = views + 1 where who = r.who;
   if r.views % 25 = 24 then perform app.rank(r.who); end if;
 end $$;

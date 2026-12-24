@@ -34,8 +34,8 @@ ana, ben, cy, dee = U('ana'), U('Ben.K'), U('cy_99'), U('dee')
 check('a username is stored in small letters', ben('me')['h'] == 'ben.k'); check('the email itself is nowhere in the database', 'mail.com' not in subprocess.run(['pg_dump','-h','127.0.0.1','-p','54329','-U','postgres','cutroom','--data-only'],capture_output=True,text=True).stdout)
 st, d = http('/functions/v1/account', {'do': 'join', 'email': 'ANA@mail.com ', 'handle': 'ana2', 'password': 'longenough1'}); check('one account for each email', st == 409, d)
 st, d = http('/functions/v1/account', {'do': 'join', 'email': 'new@mail.com', 'handle': 'ANA', 'password': 'longenough1'}); check('usernames are unique', st == 400 and 'taken' in d['message'], d)
-for login in ('ana', '@Ana', 'ana@MAIL.com', ' ana@mail.com '): check(f'“{login}” finds the account', anon('sign_in_name', login=login)[1] == ana.address)
-check('an unknown name still gets an answer', anon('sign_in_name', login='nobody')[1].endswith('@id.invalid')); check('a wrong password is refused', http('/auth/v1/token?grant_type=password', {'email': ana.address, 'password': 'x'})[0] == 400)
+for login in ('ana', '@Ana', 'ana@MAIL.com', ' ana@mail.com '): check(f'“{login}” finds the account', anon('sign_in_name', login=login, password=ana.pw)[1] == ana.address)
+st, d = anon('sign_in_name', login='nobody', password='whatever 12'); st2, d2 = anon('sign_in_name', login='ana', password='whatever 12'); st3, d3 = anon('sign_in_name', login='ana@mail.com', password='whatever 12'); check('a wrong password, an unknown name and a known email all get the same answer', st == st2 == st3 == 400 and d == d2 == d3, [d, d2, d3]); check('a wrong password is refused', http('/auth/v1/token?grant_type=password', {'email': ana.address, 'password': 'x'})[0] == 400)
 me = ana('me', off=-360); check('a new account starts at level 1 with the early title waiting', me['l'] == 1 and me['stats']['early'] == 1 and any(f.get('award', {}).get('key') == 't_early' for f in me['fresh']), me['fresh'])
 ana('celebrated', upto=me['fresh'][-1]['id']); check('shown once', ana('me')['fresh'] == [])
 # ---- nothing without signing in, nothing directly
@@ -130,6 +130,8 @@ cy('report', kind='user', target=others[0].id, why='harassment'); dee('mod_act',
 for i in range(22): cy('comment_add', id=p1['id'], body=f'c{i}')
 check('comments slow down', cy.st == 429, cy.st)
 sql("update app.settings set value='paid' where key='posting'"); cy('post_start', bytes=10); check('posting can be put behind a plan later', cy.st == 402 and cy('me')['may_post'] is False); sql("update app.settings set value='open' where key='posting'"); sql("update app.settings set value='0' where key='room_mb'"); cy('post_start', bytes=10); check('full space is said plainly', cy.st == 507); sql("update app.settings set value='900' where key='room_mb'")
+for i in range(41): st, d = anon('sign_in_name', login='someone.else', password=f'guess {i}')
+check('guessing passwords is cut off', st == 429, [st, d])
 # ---- getting back in
 code = cy('recovery_code'); check('a recovery code', len(code) == 14, code); st, d = http('/functions/v1/account', {'do': 'reset', 'login': 'cy_99', 'code': 'AAAA-BBBB-CCCC', 'password': 'another good 1'}); check('a wrong code is refused', st == 400, d); st, d = http('/functions/v1/account', {'do': 'reset', 'login': '@cy_99', 'code': code.lower(), 'password': 'another good 1'}); check('the right one works', st == 200 and http('/auth/v1/token?grant_type=password', {'email': d['address'], 'password': 'another good 1'})[0] == 200, d); st, d = http('/functions/v1/account', {'do': 'reset', 'login': 'cy_99', 'code': code, 'password': 'another good 2'}); check('only once', st == 400)
 # ---- removing and leaving

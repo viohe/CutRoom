@@ -50,7 +50,7 @@ async function reset(b: Record<string, unknown>, from: string) {
   const id = await rpc('account_recover', { p_login: login, p_code: text(b.code, 40), p_from: from });
   const r = await call('/auth/v1/admin/users/' + id, 'PUT', { password: b.password });
   if (!r.ok) { console.error('reset', r.status, r.data); throw new Stop(OOPS, 502); }
-  return { address: await rpc('sign_in_name', { p_login: login }) };
+  return { address: r.data.email };
 }
 /* files whose video, picture or account is gone */
 async function sweep() {

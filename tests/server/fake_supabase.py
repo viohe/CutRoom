@@ -31,13 +31,13 @@ def lit(v, t):
     if t.endswith('[]'): return f"(select coalesce(array_agg(value), '{{}}') from jsonb_array_elements_text({q(json.dumps(v))}::jsonb))::{t}"
     if isinstance(v, bool): v = 'true' if v else 'false'
     return q(v) + '::' + t
-def rpc(fn, body, role, uid):
+def rpc(fn, body, role, uid, ip='10.0.0.1'):
     types = args_of(fn)
     known = sql(f"select count(*) from pg_proc p join pg_namespace s on s.oid=p.pronamespace where s.nspname='public' and proname={q(fn)}")
     if known == '0' or any(k not in types for k in body): raise DB('PGRST202', f'Could not find the function public.{fn}({", ".join(body)}) in the schema cache')
     call = ', '.join(f'{k} => {lit(v, types[k])}' for k, v in body.items())
     claims = json.dumps({'sub': uid, 'role': role}) if uid else json.dumps({'role': role})
-    out = sql(f"set role {role}; select set_config('request.jwt.claims', {q(claims)}, false) is null as skip; select coalesce(to_jsonb(x)::text, 'null') from public.{fn}({call}) x")
+    out = sql(f"set role {role}; select set_config('request.jwt.claims', {q(claims)}, false) || set_config('request.headers', {q(json.dumps({'cf-connecting-ip': ip}))}, false) is null as skip; select coalesce(to_jsonb(x)::text, 'null') from public.{fn}({call}) x")
     line = out.split('\n', 1)[1] if '\n' in out else ''
     return json.loads(line) if line else None
 def token(uid):
@@ -110,7 +110,7 @@ class H(BaseHTTPRequestHandler):
             role, uid = self.who()
             if role is None: return self.send(401, {'code': 'PGRST301', 'message': 'JWT expired', 'msg': 'invalid JWT'})
             if path.startswith('/rest/v1/rpc/'):
-                return self.send(200, rpc(path.rsplit('/', 1)[1], js(), role, uid))
+                return self.send(200, rpc(path.rsplit('/', 1)[1], js(), role, uid, self.headers.get('x-test-ip') or '10.0.0.1'))
             if path == '/auth/v1/token':
                 b = js()
                 if qs['grant_type'] == ['password']:
@@ -132,7 +132,7 @@ class H(BaseHTTPRequestHandler):
                 id_ = path.rsplit('/', 1)[1]
                 if method == 'DELETE': sql(f"delete from auth.users where id={q(id_)}")
                 else: sql(f"update auth.users set encrypted_password=extensions.crypt({q(js()['password'])}, extensions.gen_salt('bf',4)) where id={q(id_)}")
-                return self.send(200, {'id': id_})
+                return self.send(200, {'id': id_, 'email': sql(f"select email from auth.users where id={q(id_)}")})
             m = re.match(r'/storage/v1/object/public/(\w+)/(.+)', path)
             if m:
                 f = FILES / m.group(1) / unquote(m.group(2))

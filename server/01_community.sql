@@ -1,7 +1,7 @@
 -- CutRoom accounts and community.
 -- Everything lives in "app", which the web API does not expose. The app reaches it only through the
 -- functions in "public" further down, and each of those checks who is asking.
--- Emails are never stored: sign-in uses a one-way scramble of the address (see sign_in_name).
+-- Emails are never stored: sign-in uses a one-way scramble of the address (see app.address).
 
 create schema if not exists app;
 revoke all on schema app from public;
@@ -217,6 +217,10 @@ begin
   if random() < 0.01 then delete from app.rate where slot < now() - interval '2 days'; end if;
   if k > p_most then perform app.fail('That’s a lot at once. Wait a little and try again.', 'PT429'); end if;
 end $$;
+-- who is calling, as a scramble of their internet address. Empty when it isn't known.
+create function app.caller() returns text language plpgsql stable security definer set search_path = '' as $$
+declare h jsonb := nullif(current_setting('request.headers', true), '')::jsonb; ip text := coalesce(h ->> 'cf-connecting-ip', split_part(coalesce(h ->> 'x-forwarded-for', ''), ',', 1), '');
+begin return case when ip = '' then '' else encode(substr(extensions.hmac(ip, app.setting('pepper'), 'sha256'), 1, 12), 'hex') end; end $$;
 create function app.code(n int) returns text language sql volatile set search_path = '' as $$
   select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', 1 + (get_byte(b, i) % 57), 1), '') from (select extensions.gen_random_bytes(n) b) x, generate_series(0, n - 1) i $$;
 create function app.clean_handle(h text) returns text language sql immutable set search_path = '' as $$ select lower(regexp_replace(btrim(coalesce(h, '')), '^@+', '')) $$;
