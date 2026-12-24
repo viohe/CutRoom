@@ -223,6 +223,8 @@ function readProject(text) {
     if (!Array.isArray(n.fx)) n.fx = [];
     if (!Array.isArray(n.afx)) n.afx = [];
     if (n.type === 'text') n.text = Object.assign({}, TEXT_DEFAULT, n.text);
+    if (n.type === 'shape') n.shape = Object.assign({}, SHAPE_DEFAULT, n.shape);
+    if (n.masks) n.masks = (Array.isArray(n.masks) ? n.masks : []).filter((m) => m && Array.isArray(m.pts) && m.pts.length >= 6).map((m) => newMask(m.pts, m));
     if (!p.tracks.some((t) => t.id === n.trackId)) n.trackId = n.type === 'media' && p.assets[n.assetId] && p.assets[n.assetId].kind === 'audio' ? 'a1' : 'v1';
     return n;
   });
@@ -301,11 +303,7 @@ async function main() {
   UI.refresh();
   Learn.load(); Account.init(); Site.watch();
   Splash.done();
-  if (document.fonts) {
-    const redraw = () => { if (Player.r) { Player.r.texts.forEach((e) => { e.sig = ''; }); Player.dirty = true; } };
-    Promise.all(Object.keys(FONTS).map((f) => document.fonts.load(`${FONT_WEIGHT[f] || 400} 40px '${f}'`).catch(() => {}))).then(redraw);
-    document.fonts.addEventListener('loadingdone', redraw);
-  }
+  if (document.fonts) document.fonts.addEventListener('loadingdone', () => Fonts.redraw());
   for (const type of ['touchend', 'click']) document.addEventListener(type, () => Loader.wake(), { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;

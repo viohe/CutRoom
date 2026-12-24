@@ -91,7 +91,7 @@ function newProject(name, aspect) {
 function makeClip(o) {
   return Object.assign({
     id: uid('c'), type: 'media', trackId: 'v1', assetId: null, start: 0, dur: 3, srcIn: 0, sp: [[0, 1]], reverse: false,
-    x: 0, y: 0, scale: 1, rot: 0, opacity: 1, fit: 'cover', flip: false, blend: 'normal', fx: [], kf: {}, trIn: null,
+    x: 0, y: 0, scale: 1, rot: 0, opacity: 1, ax: 0, ay: 0, sx: 1, sy: 1, skew: 0, rx: 0, ry: 0, z: 0, fit: 'cover', flip: false, blend: 'normal', fx: [], kf: {}, trIn: null,
     animIn: 'none', animOut: 'none', animDur: 0.5, vol: 1, fadeIn: 0, fadeOut: 0, muted: false, pan: 0, afx: [], duck: 0, text: null
   }, o);
 }
@@ -162,6 +162,7 @@ function splitClip(c, at) {
   const local = at - c.start;
   if (local <= 0.05 || local >= c.dur - 0.05) return null;
   const right = trimmedStart(c, local);
+  c.root = right.root = c.root || c.id; // both halves can still lead the layers that follow this one
   right.id = uid('c'); right.trIn = null; right.animIn = 'none'; right.fadeIn = 0;
   right.fx = right.fx.map((f) => ({ ...f }));
   const left = trimmedEnd(c, local);
@@ -172,27 +173,53 @@ function splitClip(c, at) {
 }
 
 /* ---------- keyframes ---------- */
-function baseVal(c, path) {
-  if (path.startsWith('fx.')) { const [, id, p] = path.split('.'); const f = c.fx.find((x) => x.id === id); return f ? f.p[p] : 0; }
-  return c[path];
+/* A path names any number that can be animated: 'scale', 'fx.<id>.amount', 'mask.<id>.feather',
+   'shape.w', 'text.size'. This finds the object it lives in. */
+function propSlot(c, path) {
+  const p = path.split('.');
+  if (p[0] === 'fx') { const f = c.fx.find((x) => x.id === p[1]); return f ? [f.p, p[2]] : null; }
+  if (p[0] === 'mask') { const m = (c.masks || []).find((x) => x.id === p[1]); return m ? [m, p[2]] : null; }
+  if (p.length === 2) return c[p[0]] ? [c[p[0]], p[1]] : null;
+  return [c, path];
 }
-function setBase(c, path, v) {
-  if (path.startsWith('fx.')) { const [, id, p] = path.split('.'); const f = c.fx.find((x) => x.id === id); if (f) f.p[p] = v; } else c[path] = v;
-}
+function baseVal(c, path) { const s = propSlot(c, path), v = s && s[0][s[1]]; return v === undefined || v === null ? 0 : v; }
+function setBase(c, path, v) { const s = propSlot(c, path); if (s) s[0][s[1]] = v; }
+/* numbers, and outlines (lists of numbers) with the same count of points, move smoothly into each other */
+const mixVal = (a, b, k) => (Array.isArray(a) ? (Array.isArray(b) && a.length === b.length ? a.map((x, i) => lerp(x, b[i], k)) : k < 1 ? a : b) : lerp(a, b, k));
 function valAt(c, path, t) {
   const k = c.kf[path];
   if (!k || !k.length) return baseVal(c, path);
   if (t <= k[0].t) return k[0].v;
   for (let i = 1; i < k.length; i++) if (t < k[i].t) {
     const a = k[i - 1], b = k[i];
-    return lerp(a.v, b.v, ease(a.e, (t - a.t) / (b.t - a.t)));
+    return mixVal(a.v, b.v, ease(a.e, (t - a.t) / (b.t - a.t)));
   }
   return k[k.length - 1].v;
+}
+/* ---------- movement that repeats or wobbles by itself ---------- */
+const hash1 = (n) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
+function noise1(x, seed) { const i = Math.floor(x), f = x - i, u = f * f * f * (f * (f * 6 - 15) + 10); return lerp(hash1(i + seed), hash1(i + 1 + seed), u) * 2 - 1; }
+const LOOPS = { cycle: 'Repeat', pingpong: 'Back and forth', offset: 'Keep going' };
+/* the value as it is drawn: keyframes, then what "Loop" and "Wiggle" add on top */
+function liveAt(c, path, t) {
+  const k = c.kf[path], how = c.loop && c.loop[path], w = c.wig && c.wig[path];
+  let v;
+  if (how && k && k.length > 1 && t > k[k.length - 1].t) {
+    const a = k[0].t, T = Math.max(0.01, k[k.length - 1].t - a), n = Math.floor((t - a) / T), f = t - a - n * T;
+    v = valAt(c, path, how === 'pingpong' && n % 2 ? a + T - f : a + f);
+    if (how === 'offset' && typeof v === 'number') v += n * (k[k.length - 1].v - k[0].v);
+  } else v = valAt(c, path, t);
+  if (w && w.a && typeof v === 'number') {
+    let seed = w.s || 0; for (const ch of path) seed += ch.charCodeAt(0) * 3.7;
+    v += w.a * (noise1((t + 100) * w.f, seed) * 0.8 + noise1((t + 100) * w.f * 2.3, seed + 57) * 0.35);
+  }
+  return v;
 }
 const kfNear = (c, path, t) => (c.kf[path] || []).findIndex((f) => Math.abs(f.t - t) < 0.04);
 function upsertKf(c, path, t, v) {
   const list = c.kf[path] || (c.kf[path] = []);
   const i = kfNear(c, path, t);
+  if (Array.isArray(v)) v = v.slice();
   if (i >= 0) list[i].v = v; else { list.push({ t, v, e: 'easeInOut' }); list.sort((a, b) => a.t - b.t); }
 }
 function setVal(c, path, t, v) {
@@ -211,8 +238,10 @@ function toggleKf(c, path, t) {
 function visualStack(t) {
   const out = [];
   const tracks = P.tracks.filter((x) => x.kind === 'video' && !x.hidden).reverse();
+  const solo = P.clips.some((c) => c.solo && isVisual(c)), mattes = new Set(P.clips.filter((c) => c.matte && !c.hidden).map((c) => c.matte.id));
+  const shown = (c) => !c.hidden && !mattes.has(c.id) && (!solo || c.solo || c.type === 'camera');
   for (const tr of tracks) {
-    const clips = clipsOn(tr.id);
+    const clips = clipsOn(tr.id).filter(shown);
     let done = false;
     for (let i = 0; i < clips.length && !done; i++) {
       const b = clips[i];

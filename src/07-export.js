@@ -302,7 +302,7 @@ const Exporter = {
         return await this.record(w, h0, Math.min(fps, 60), exportBitrate(w, h0, Math.min(fps, 60), quality), progress, check);
       }
       this.encoding = true;
-      if (document.fonts) await Promise.race([document.fonts.ready, sleep(3000)]);
+      if (document.fonts) await Promise.race([Fonts.need(Fonts.used()).then(() => document.fonts.ready), sleep(4000)]);
       const video = await this.encodeVideo(cfg, dur, fps, progress, check);
       const tracks = [video];
       if (hasSound) tracks.push(await encodeSound(video.samples.length / fps, (k) => progress(0.9 + 0.09 * k, 'Mixing sound'), check));

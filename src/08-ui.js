@@ -122,11 +122,8 @@ const UI = {
     $('emptyHint').hidden = P.clips.length > 0;
     $('btnRecent').hidden = !Projects.others;
     this.refreshTimeline(); this.follow(); this.toolbar(); this.renderPanel(); this.updateTime();
-    for (const id of Player.r.texts.keys()) if (!clipById(id)) {
-      Player.r.texts.delete(id);
-      const t = Player.r.texs.get('text:' + id);
-      if (t) { Player.r.gl.deleteTexture(t.tex); Player.r.texs.delete('text:' + id); }
-    }
+    for (const id of new Set([...Player.r.texts.keys(), ...[...Player.r.sheets.keys()].map((k) => k.split(':')[1])])) if (!clipById(id)) Player.r.forget(id);
+    Fonts.need(Fonts.used());
     Player.dirty = true;
   },
 
