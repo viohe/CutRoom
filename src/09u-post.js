@@ -42,17 +42,18 @@ const Poster = {
   async send(o, done) {
     if (this.busy) return; this.busy = true; let stop = false; const check = () => { if (stop) throw new Cancelled(); };
     const fill = h('i'), say = h('b', null, 'Getting your video ready'), pct = h('span', null, ''), box = h('div', { class: 'party send', role: 'dialog', 'aria-label': 'Posting' }, h('div', { class: 'pcardbig' }, h('div', { class: 'ring n8' }, icon('send')), say, h('div', { class: 'bar' }, fill), pct, note('Keep CutRoom open until it’s done.'), btn('Cancel', () => { stop = true; Exporter.cancel(); box.remove(); }, 'wide')));
-    const step = (k, text) => { fill.style.width = Math.round(k * 100) + '%'; pct.textContent = Math.round(k * 100) + '%'; if (text) say.textContent = text; }; $('app').append(box);
+    let slot = null; const step = (k, text) => { fill.style.width = Math.round(k * 100) + '%'; pct.textContent = Math.round(k * 100) + '%'; if (text) say.textContent = text; }; $('app').append(box);
     try {
       const dur = projectDuration(), rate = clamp((36e6 * 8) / dur - 2e5, 8e5, 3e6), out = await Exporter.run({ res: 720, fps: 30, quality: 'post', rate }, (k) => step(k * 0.7, 'Getting your video ready')); check();
       if (out.ext !== 'mp4') throw new Error('This phone can’t make a video the website can play. Update iOS, then try again.');
       const cover = await this.cover(out.blob, Math.min(o.at, dur - 0.05)); check();
-      const slot = await Net.rpc('post_start', { bytes: out.blob.size }); check(); say.textContent = 'Uploading';
+      slot = await Net.rpc('post_start', { bytes: out.blob.size }); check(); say.textContent = 'Uploading';
       await Net.upload('pictures', slot.cover, cover, 'image/jpeg', () => {}, check);
       await Net.upload('videos', slot.video, out.blob, 'video/mp4', (k) => step(0.7 + k * 0.28, 'Uploading'), check); check();
       const post = await Net.rpc('post_new', { p: { code: slot.code, caption: o.cap, w: out.w, h: out.h, secs: dur, see: o.see, talk: o.talk, with: o.team.map((c) => c.h) } });
-      step(1, 'Posted'); done(post);
-    } catch (e) { if (!e.cancelled) { console.warn('post', e); UI.toast(e.message || 'It couldn’t be posted. Try again.'); } }
+      slot = null; step(1, 'Posted'); done(post); Net.account('sweep').catch(() => {});
+    } catch (e) { if (!e.cancelled) { console.warn('post', e); UI.toast(e.message || 'It couldn’t be posted. Try again.'); }
+      if (slot) Net.rpc('post_drop', { code: slot.code }).then(() => Net.account('sweep')).catch(() => {}); }
     this.busy = false; box.remove();
   },
   async cover(blob, at) {

@@ -34,6 +34,7 @@ async function join(b: Record<string, unknown>, from: string) {
   const email = text(b.email).toLowerCase(), handle = text(b.handle, 40);
   checkPassword(b.password, handle, email);
   const plan = await rpc('account_prepare', { p_email: email, p_handle: handle, p_from: from });
+  if (plan.no) throw new Stop(plan.no, plan.status);
   const made = await call('/auth/v1/admin/users', 'POST', { email: plan.address, password: b.password, email_confirm: true });
   if (!made.ok) {
     const why = String(made.data?.msg || made.data?.message || '');
@@ -48,6 +49,7 @@ async function reset(b: Record<string, unknown>, from: string) {
   const login = text(b.login);
   checkPassword(b.password, login, login);
   const id = await rpc('account_recover', { p_login: login, p_code: text(b.code, 40), p_from: from });
+  if (!id) throw new Stop('That code doesn’t match this account.');
   const r = await call('/auth/v1/admin/users/' + id, 'PUT', { password: b.password });
   if (!r.ok) { console.error('reset', r.status, r.data); throw new Stop(OOPS, 502); }
   return { address: r.data.email };

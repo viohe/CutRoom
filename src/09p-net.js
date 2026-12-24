@@ -58,6 +58,7 @@ const Net = {
   async account(what, body = {}) { return this.send('/functions/v1/account', { body: { do: what, ...body }, token: await this.token(), wait: 40000 }); },
   async signIn(login, password, address) {
     const email = address || await this.send('/rest/v1/rpc/sign_in_name', { body: { p_login: login, p_password: password } });
+    if (!email) throw Object.assign(new Error('That email or username and password don’t match.'), { status: 400 });
     try { this.take(await this.send('/auth/v1/token?grant_type=password', { body: { email, password } })); }
     catch (e) { throw e.status === 400 ? Object.assign(new Error('That email or username and password don’t match.'), { status: 400 }) : e; }
   },
