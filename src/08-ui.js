@@ -143,6 +143,8 @@ const UI = {
 
   /* ----- timeline drawing ----- */
   refreshTimeline() {
+    /* never swap the elements out from under a finger; every gesture refreshes when it ends */
+    if (this.gesture) return;
     const tl = $('timeline'), content = $('tlContent'), vw = tl.clientWidth || 390;
     this.half = vw / 2; this.els.clear();
     content.style.width = projectDuration() * this.pps + vw + 'px';
@@ -326,14 +328,14 @@ const UI = {
     const paint = () => { el.style.transform = `translate(${x - x0 + tl.scrollLeft - s0}px, ${y - y0}px)`; };
     const auto = () => { const r = tl.getBoundingClientRect(), v = x < r.left + 34 ? -8 : x > r.right - 34 ? 8 : 0; if (v) { tl.scrollLeft += v; paint(); } raf = requestAnimationFrame(auto); };
     raf = requestAnimationFrame(auto);
-    this.drag(pid, (e) => { x = e.clientX; y = e.clientY; paint(); }, () => {
+    this.drag(pid, (e) => { x = e.clientX; y = e.clientY; paint(); }, (ev) => {
       cancelAnimationFrame(raf);
       this.noClick = performance.now();
       const dt = (x - x0 + tl.scrollLeft - s0) / this.pps, moved = Math.hypot(x - x0, y - y0) > 6 || Math.abs(tl.scrollLeft - s0) > 6;
       this.gesture = null;
       el.classList.remove('drag'); el.style.transform = '';
       this.sel = c.id;
-      if (moved) this.dropClip(c, dt, y, rows); else this.refresh();
+      if (moved && ev.type === 'pointerup') this.dropClip(c, dt, y, rows); else this.refresh();
     });
   },
   dropClip(c, dt, y, rows) {
@@ -370,19 +372,23 @@ const UI = {
     const others = clipsOn(c.trackId).filter((o) => o !== c);
     const floor = Math.max(0, ...others.filter((o) => o.start < orig.start).map(clipEnd));
     const ceil = Math.min(1e9, ...others.filter((o) => o.start > orig.start).map((o) => o.start));
+    liveEnd();
     this.gesture = 'trim'; content.classList.add('busy');
     this.drag(e.pointerId, (ev) => {
       let d = (ev.clientX - x0) / this.pps;
       if (!(ripple && edge === 'start')) { const at = (edge === 'start' ? orig.start : orig.start + orig.dur) + d; d += this.snapVal(at, pts) - at; }
       if (!ripple) d = edge === 'start' ? Math.max(d, floor - orig.start) : Math.min(d, ceil - orig.start - orig.dur);
       Object.assign(c, trimClip(orig, edge, d));
+      /* on the magnetic track a left-edge trim keeps its place; moving the start could jump past a neighbour */
+      if (ripple && edge === 'start') c.start = orig.start;
       packMain(); this.layout();
       if (ripple && edge === 'start') tl.scrollLeft = s0 - (orig.dur - c.dur) * this.pps;
       Player.preview = edge === 'start' ? c.start + 0.001 : clipEnd(c) - 0.5 / P.fps;
       Player.dirty = true;
       $('tc').replaceChildren(fmtTime(c.dur), h('span', null, ' clip length'));
-    }, () => {
+    }, (ev) => {
       this.gesture = null; content.classList.remove('busy'); Player.preview = null; this.noClick = performance.now();
+      if (ev.type === 'pointercancel') { Object.assign(c, orig); packMain(); }
       if (snapshot() !== before) pushHistory(before);
       Player.t = clamp(tl.scrollLeft / this.pps, 0, projectDuration());
       changed();
@@ -411,7 +417,7 @@ const UI = {
       if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 7) tap.moved = true;
       if (!g || !tap || !tap.moved) return;
       Player.pause();
-      if (!g.pushed) { pushUndo(); g.pushed = true; }
+      liveStart(); g.pushed = true; this.gesture = 'preview';
       const p = [...pts.values()], m = mid(p), r = cv.getBoundingClientRect(), k = Math.min(r.width / cv.width, r.height / cv.height);
       setVal(g.c, 'x', g.lt, g.x + (m[0] - g.m[0]) / (cv.width * k));
       setVal(g.c, 'y', g.lt, g.y + (m[1] - g.m[1]) / (cv.height * k));
@@ -425,20 +431,23 @@ const UI = {
       if (!pts.delete(e.pointerId)) return;
       if (pts.size) return rebase();
       if (tap && !tap.moved && e.type === 'pointerup') Player.toggle();
-      if (g && g.pushed) { saveSoon(); this.refresh(); }
+      if (g && g.pushed) { this.gesture = null; liveEnd(); saveSoon(); this.refresh(); }
       g = null; tap = null;
     };
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   },
 
   /* ----- actions ----- */
+  /* works while the song plays, so it must not go through edit(), which pauses */
   addMarker() {
-    edit(() => {
-      const i = P.markers.findIndex((m) => Math.abs(m.t - Player.t) < 0.08);
-      const playing = Player.playing;
-      if (i >= 0 && !playing) P.markers.splice(i, 1); else if (i < 0) P.markers.push({ t: Player.t, kind: 'beat' });
-      P.markers.sort((a, b) => a.t - b.t);
-    });
+    liveEnd();
+    const before = snapshot(), i = P.markers.findIndex((m) => Math.abs(m.t - Player.t) < 0.08);
+    if (i >= 0 && Player.playing) return;
+    if (i >= 0) P.markers.splice(i, 1); else P.markers.push({ t: Player.t, kind: 'user' });
+    P.markers.sort((a, b) => a.t - b.t);
+    pushHistory(before);
+    $('btnUndo').disabled = false; $('btnRedo').disabled = true;
+    this.refreshTimeline(); this.drawRuler(); this.renderPanel(); saveSoon();
   },
   split() {
     const t = Player.t, inside = (c) => c && t > c.start + 0.05 && t < clipEnd(c) - 0.05;
@@ -469,7 +478,10 @@ const UI = {
       const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92));
       const meta = await addAsset(blob, a.name + ' freeze', 'image');
       edit(() => {
-        const still = makeClip({ assetId: meta.id, trackId: c.trackId, start: t - 0.00001, dur: 1.5, x: c.x, y: c.y, scale: c.scale, rot: c.rot, fit: c.fit, flip: c.flip, fx: clone(c.fx) });
+        /* the still looks like the moment it was taken from, including anything animated */
+        const lt = t - c.start, at = (k) => valAt(c, k, lt);
+        const fx = clone(c.fx).map((f) => { for (const k of Object.keys(f.p)) f.p[k] = at(`fx.${f.id}.${k}`); return f; });
+        const still = makeClip({ assetId: meta.id, trackId: c.trackId, start: t - 0.00001, dur: 1.5, x: at('x'), y: at('y'), scale: at('scale'), rot: at('rot'), opacity: at('opacity'), blend: c.blend, fit: c.fit, flip: c.flip, fx });
         if (trackOf(c).main && P.ripple) splitClip(c, t); else still.trackId = freeTrack('video', t, 1.5);
         P.clips.push(still); packMain(); this.sel = still.id;
       });
@@ -479,7 +491,8 @@ const UI = {
   },
   detachAudio(c) {
     edit(() => {
-      P.clips.push(makeClip({ assetId: c.assetId, trackId: freeTrack('audio', c.start, c.dur), start: c.start, dur: c.dur, srcIn: c.srcIn, sp: clone(c.sp), reverse: c.reverse, vol: c.vol, voice: true }));
+      P.clips.push(makeClip({ assetId: c.assetId, trackId: freeTrack('audio', c.start, c.dur), start: c.start, dur: c.dur, srcIn: c.srcIn, sp: clone(c.sp), reverse: c.reverse, vol: c.vol, voice: true,
+        kf: c.kf.vol ? { vol: clone(c.kf.vol) } : {}, fadeIn: c.fadeIn, fadeOut: c.fadeOut, pan: c.pan, afx: clone(c.afx), pitch: c.pitch, duck: c.duck }));
       c.muted = true;
     });
     this.toast('Sound moved to an audio track');
@@ -560,6 +573,7 @@ const UI = {
     this.renderPanel();
   },
   closePanel() {
+    liveEnd();
     Voice.stop();
     this.panel = null; this.live = []; this.kfSig = ''; this.sliding = false;
     $('sheet').hidden = true;

@@ -249,10 +249,19 @@ function pushHistory(s) {
   hist.redo.length = 0;
 }
 const pushUndo = () => pushHistory(snapshot());
-function undo() { if (!hist.undo.length) return; hist.redo.push(snapshot()); Object.assign(P, JSON.parse(hist.undo.pop())); changed(); }
-function redo() { if (!hist.redo.length) return; hist.undo.push(snapshot()); Object.assign(P, JSON.parse(hist.redo.pop())); changed(); }
+/* a continuous change (slider, typing, dragging the picture) becomes one undo step when it ends */
+let live = null;
+function liveStart() { if (live === null) live = snapshot(); }
+function liveEnd() {
+  if (live === null) return;
+  if (snapshot() !== live) pushHistory(live);
+  live = null;
+}
+function undo() { if (UI.gesture) return; liveEnd(); if (!hist.undo.length) return; hist.redo.push(snapshot()); Object.assign(P, JSON.parse(hist.undo.pop())); changed(); }
+function redo() { if (UI.gesture) return; liveEnd(); if (!hist.redo.length) return; hist.undo.push(snapshot()); Object.assign(P, JSON.parse(hist.redo.pop())); changed(); }
 /* only a real change becomes an undo step (and only a real change clears redo) */
 function edit(fn) {
+  liveEnd();
   const before = snapshot();
   fn(); pruneTracks();
   if (snapshot() !== before) pushHistory(before);

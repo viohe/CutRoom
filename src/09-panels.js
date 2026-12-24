@@ -14,17 +14,17 @@ function rangeInput(o, label) {
   const out = h('output');
   const fmt = o.fmt || fmtNum;
   const show = () => { const v = o.get(); input.value = v; out.textContent = fmt(v); };
-  let armed = false;
   input.addEventListener('input', () => {
-    if (!armed) { pushUndo(); armed = true; UI.sliding = true; }
+    liveStart(); UI.sliding = true;
     const v = parseFloat(input.value);
     if (o.set) o.set(v);
     out.textContent = fmt(v);
     Player.dirty = true;
   });
   input.addEventListener('change', () => {
-    armed = false; UI.sliding = false;
+    UI.sliding = false;
     if (o.after) o.after(parseFloat(input.value));
+    liveEnd();
     $('btnUndo').disabled = !hist.undo.length;
     saveSoon(); UI.refreshTimeline(); Player.resync();
   });
@@ -42,8 +42,9 @@ function kfRow(c, path, label, min, max, step, fmt, fallback = 0) {
   const make = () => (typeof path === 'function' ? path(true) : path);
   const r = rangeInput({ min, max, step, fmt, get: () => (peek() ? valAt(c, peek(), lt()) : fallback), set: (v) => setVal(c, make(), lt(), v) }, label);
   const jump = (dir) => {
-    const list = (c.kf[peek()] || []).map((f) => f.t).filter((t) => (dir < 0 ? t < lt() - 0.04 : t > lt() + 0.04));
-    if (list.length) { Player.seek(c.start + Math.min(c.dur - 0.001, dir < 0 ? list[list.length - 1] : list[0])); UI.renderPanel(); }
+    /* keyframes outside the clip (left over from a split or trim) still shape it but aren't visited */
+    const list = (c.kf[peek()] || []).map((f) => f.t).filter((t) => t >= -0.04 && t <= c.dur + 0.04 && (dir < 0 ? t < lt() - 0.04 : t > lt() + 0.04));
+    if (list.length) { Player.seek(c.start + clamp(dir < 0 ? list[list.length - 1] : list[0], 0, c.dur - 0.001)); UI.renderPanel(); }
   };
   const dia = h('button', { 'aria-label': 'Keyframe ' + label, onclick: () => edit(() => toggleKf(c, make(), lt())) }, icon('diamond'));
   const prev = h('button', { 'aria-label': 'Previous keyframe', onclick: () => jump(-1) }, icon('left'));
@@ -138,7 +139,12 @@ let keepLength = false;
 function speedGraph(c) {
   const W = 680, H = 280, pad = 26, lo = Math.log2(0.1), hi = Math.log2(8);
   const cv = h('canvas', { class: 'graph', width: W, height: H, 'aria-label': 'Speed curve. Drag a dot up to go faster or down to go slower.' });
-  const pts = [0, 0.25, 0.5, 0.75, 1].map((u) => [u, clamp(speedAt(c, u * c.dur), 0.1, 8)]);
+  /* the dots are the curve's own points; extra ones are added on the existing line, so
+     opening the graph and moving one dot leaves the rest of the curve exactly as it was */
+  let times = [0, ...c.sp.map((p) => p[0]).filter((t) => t > 0.001 && t < c.dur - 0.001), c.dur];
+  if (times.length > 12) times = Array.from({ length: 9 }, (_, i) => (i * c.dur) / 8);
+  for (const u of [0.25, 0.5, 0.75]) if (!times.some((t) => Math.abs(t / c.dur - u) < 0.12)) times.push(u * c.dur);
+  const pts = times.sort((a, b) => a - b).map((t) => [t / c.dur, clamp(speedAt(c, t), 0.1, 8)]);
   const X = (u) => pad + u * (W - pad * 2), Y = (s) => H - pad - ((Math.log2(s) - lo) / (hi - lo)) * (H - pad * 2);
   const draw = () => {
     const g = cv.getContext('2d');
@@ -154,12 +160,16 @@ function speedGraph(c) {
     ev.preventDefault();
     const r = () => cv.getBoundingClientRect();
     const px = ((ev.clientX - r().left) / r().width) * W;
-    const i = Math.round(clamp((px - pad) / (W - pad * 2), 0, 1) * 4);
+    const i = pts.reduce((best, p, k) => (Math.abs(X(p[0]) - px) < Math.abs(X(pts[best][0]) - px) ? k : best), 0);
+    const y0 = ev.clientY;
+    let moved = false;
     UI.drag(ev.pointerId, (p) => {
+      if (!moved && Math.abs(p.clientY - y0) < 3) return;
+      moved = true;
       const y = ((p.clientY - r().top) / r().height) * H;
       pts[i][1] = Math.pow(2, clamp(lo + ((H - pad - y) / (H - pad * 2)) * (hi - lo), lo, hi));
       draw();
-    }, () => edit(() => setSpeedShape(c, pts, keepLength)));
+    }, (e) => { if (moved && e.type === 'pointerup') edit(() => setSpeedShape(c, pts, keepLength)); else UI.renderPanel(); });
   });
   return cv;
 }
@@ -290,7 +300,7 @@ async function buildMontage() {
   }
   pushUndo();
   P.ripple = true; P.demo = false; P.clips = [];
-  P.markers = beats.filter((t) => t < total).map((t) => ({ t, kind: 'beat' }));
+  P.markers = [...P.markers.filter((m) => m.kind === 'user'), ...beats.filter((t) => t < total).map((t) => ({ t, kind: 'beat' }))].sort((a, b) => a.t - b.t);
   for (const s of segs) {
     const c = makeClip({ assetId: s.asset.id, trackId: mainTrack().id, start: s.a, dur: s.dur });
     if (s.asset.kind === 'video') {
@@ -377,12 +387,11 @@ const PANELS = {
   text: { title: 'Text', clip: true, render(b, c) {
     if (c.type !== 'text') return b.append(note('Select a text clip.'));
     const T = c.text;
-    let armed = false;
     const area = h('textarea', { rows: 2, 'aria-label': 'Text' });
     area.value = T.str;
-    area.addEventListener('input', () => { if (!armed) { pushUndo(); armed = true; } T.str = area.value; Player.dirty = true; });
-    area.addEventListener('change', () => { armed = false; saveSoon(); UI.refreshTimeline(); });
-    const color = (label, key) => h('label', { class: 'line' }, h('input', { type: 'color', value: T[key], oninput: (e) => { T[key] = e.target.value; Player.dirty = true; }, onchange: () => saveSoon(), onfocus: () => pushUndo() }), label);
+    area.addEventListener('input', () => { liveStart(); T.str = area.value; Player.dirty = true; saveSoon(); });
+    area.addEventListener('change', () => { liveEnd(); UI.refresh(); saveSoon(); });
+    const color = (label, key) => h('label', { class: 'line' }, h('input', { type: 'color', value: T[key], oninput: (e) => { liveStart(); T[key] = e.target.value; Player.dirty = true; }, onchange: () => { liveEnd(); UI.refresh(); saveSoon(); } }), label);
     b.append(area, heading('Styles'), chips(Object.entries(TEXT_PRESETS).map(([k, v]) => [k, v[0]]), '', (k) => edit(() => { c.text = textPreset(k, c.text.str); })),
       heading('Font'), h('select', { 'aria-label': 'Font', onchange: (e) => edit(() => { T.font = e.target.value; }) }, Object.keys(FONTS).map((f) => h('option', { value: f, selected: f === T.font }, f))),
       slider('Size', { min: 3, max: 32, step: 0.5, get: () => c.text.size, set: (v) => { c.text.size = v; } }),
@@ -418,11 +427,17 @@ const PANELS = {
         if (d.choices && d.choices[key]) card.append(h('div', { class: 'row' }, h('label', null, label), h('select', { 'aria-label': label, onchange: (e) => edit(() => { f.p[key] = +e.target.value; }) }, d.choices[key].map((n, j) => h('option', { value: j, selected: j === Math.round(f.p[key]) }, n)))));
         else card.append(kfRow(c, `fx.${f.id}.${key}`, label, min, max, max - min > 20 ? 1 : 0.01));
       }
-      if (f.color) card.append(h('div', { class: 'row' }, h('label', null, f.type === 'chroma' ? 'Key color' : 'Color'), h('input', { type: 'color', value: f.color, 'aria-label': 'Color', onfocus: () => pushUndo(), oninput: (e) => { f.color = e.target.value; Player.dirty = true; }, onchange: () => saveSoon() })));
+      if (f.color) card.append(h('div', { class: 'row' }, h('label', null, f.type === 'chroma' ? 'Key color' : 'Color'), h('input', { type: 'color', value: f.color, 'aria-label': 'Color', oninput: (e) => { liveStart(); f.color = e.target.value; Player.dirty = true; }, onchange: () => { liveEnd(); UI.refresh(); saveSoon(); } })));
       if (d.pulse !== undefined) card.append(line(btn('Pulse on beats', () => { edit(() => { f.beat = !f.beat; }); }, f.beat ? 'on' : '')));
       b.append(card);
     });
-    b.append(line(btn('Copy these effects to every main clip', () => { edit(() => { for (const o of clipsOn(mainTrack().id)) if (o !== c) o.fx = clone(c.fx); }); UI.toast('Copied'); })));
+    b.append(line(btn('Copy these effects to every main clip', () => { edit(() => {
+      for (const o of clipsOn(mainTrack().id)) if (o !== c) {
+        for (const k of Object.keys(o.kf)) if (k.startsWith('fx.')) delete o.kf[k];
+        o.fx = clone(c.fx);
+        for (const [k, list] of Object.entries(c.kf)) if (k.startsWith('fx.')) o.kf[k] = clone(list); // their keyframes too
+      }
+    }); UI.toast('Copied'); })));
     easingSection(b, c);
   } },
   color: { title: 'Color', clip: true, render(b, c) {
