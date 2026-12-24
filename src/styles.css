@@ -504,3 +504,6 @@ button.arow:active{transform:none;background:var(--key)}
 #btnHelp svg{fill:none}
 /* these are moved by script every frame, so they must not ease */
 .label,.trbtn,.cmk,.handle{transition:none!important}
+#update{margin:0 16px 10px;min-height:46px;flex:0 0 auto}
+.ain a{color:var(--accent)}
+.ain input[type=password]{background:#101013;border:1px solid var(--line);border-radius:15px;padding:10px 12px;font-size:17px;min-height:52px;width:100%;color:var(--text)}

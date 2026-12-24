@@ -160,11 +160,26 @@ const Help = {
       h('div', { class: 'dfoot' }, h('button', { class: 'primary', onclick: () => this.fresh() }, icon('chat'), 'New chat'), h('div', { class: 'avatar' }, ((Account.me && Account.me.email[0]) || 'C').toUpperCase()))));
     $('ai').append(el);
   },
+  /* without Claude (the public website), answers come from the guide itself */
+  offline(question) {
+    if (!this.chat) this.chat = { id: uid('q'), title: question.slice(0, 48), at: Date.now(), turns: [] };
+    const skip = new Set('how do i can you the a an to my in on of is it and for with what where make add put use get this that one some'.split(' '));
+    const stem = (w) => w.toLowerCase().replace(/(ing|ed|s)$/, ''), words = [...new Set((question.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !skip.has(w.toLowerCase())).map(stem))].filter((w) => w.length > 1);
+    const parts = GUIDE.split('\n').filter((l) => l.length > 30 && !/^[A-Z ]+$/.test(l));
+    const score = (l) => { const low = l.toLowerCase(), name = low.split(/[:(]/)[0].slice(0, 40); return words.reduce((s, w) => s + (name.includes(w) ? 9 : 0) + (low.includes(w) ? 1 : 0), 0) / Math.pow(l.length, 0.12); };
+    const best = parts.map((l) => [score(l), l]).sort((a, b) => b[0] - a[0]).filter((x) => x[0] > 0.4).slice(0, 2).map((x) => x[1].replace(/^- /, ''));
+    const lesson = typeof Learn !== 'undefined' ? Learn.match(question) : null;
+    const text = lesson ? lesson.text : best.length ? best.join('\n\n') : 'I couldn’t find that. Try naming the tool, like “speed”, “text” or “markers”.', steps = lesson ? lesson.steps : [];
+    $('askBox').value = ''; $('aiHello').hidden = true;
+    this.chat.turns.push({ role: 'user', content: question, shown: question }, { role: 'assistant', content: text, shown: text, steps });
+    this.chat.at = Date.now(); this.save();
+    this.bubble('me', question); this.bubble('ai', text); this.showMe(steps); this.grow();
+  },
   async ask(question) {
     question = question.trim();
     if (!question || this.ctl) return;
     const sample = await this.sample;
-    if (!sample) { $('aiHello').hidden = true; return this.bubble('ai', 'The AI isn’t available in this view. Open your CutRoom link while signed in to Claude.'); }
+    if (!sample) { return this.offline(question); }
     if (!this.chat) this.chat = { id: uid('q'), title: question.slice(0, 48), at: Date.now(), turns: [] };
     const chat = this.chat, ctl = new AbortController();
     this.ctl = ctl;

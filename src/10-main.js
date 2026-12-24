@@ -78,6 +78,12 @@ async function saveFile(blob, filename) {
   const downloads = Downloads && await Downloads;
   if (downloads) return downloads.save({ filename, data: blob });
   if (window.claude) throw new Error('Saving isn’t available in this view. Open your CutRoom link in Safari, signed in to Claude.');
+  /* the iPhone share sheet has Save Video, which puts it straight in Photos */
+  const file = new File([blob], filename, { type: blob.type || 'video/mp4' });
+  if (IS_IOS && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return { status: 'saved' }; }
+    catch (e) { if (e.name === 'AbortError') throw Object.assign(e, { code: 'declined' }); }
+  }
   const a = h('a', { href: URL.createObjectURL(blob), download: filename });
   document.body.append(a); a.click(); a.remove();
   return { status: 'saved' };
@@ -178,7 +184,7 @@ const Modals = {
             UI.toast(why[e.code] || e.message || 'Could not save here');
           }
         }, 'primary'), btn('Back to editing', () => this.close())),
-        note('If it lands in the Files app, open it there, tap Share, then Save Video to put it in Photos.'));
+        note(Site.on ? 'Tap Save video, then choose Save Video to put it in Photos.' : 'If it lands in the Files app, open it there, tap Share, then Save Video to put it in Photos.'));
     } catch (e) {
       if (e.cancelled || !here()) return;
       console.error(e);
@@ -293,7 +299,7 @@ async function main() {
   Saver.hold = false;
   UI.busy(null);
   UI.refresh();
-  Account.init();
+  Account.init(); Site.watch();
   Splash.done();
   if (document.fonts) {
     const redraw = () => { if (Player.r) { Player.r.texts.forEach((e) => { e.sig = ''; }); Player.dirty = true; } };
