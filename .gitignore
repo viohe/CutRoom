@@ -1,0 +1,4 @@
+dist/
+__pycache__/
+tests/media/
+tests/out/
