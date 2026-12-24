@@ -103,7 +103,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if path.startswith('/functions/v1/account'):
                 import urllib.request, urllib.error
-                rq = urllib.request.Request(f'http://127.0.0.1:{PORT+1}/', data=raw, method=method, headers={'content-type': 'application/json', 'authorization': self.headers.get('authorization') or '', 'x-forwarded-for': self.client_address[0]})
+                rq = urllib.request.Request(f'http://127.0.0.1:{PORT+1}/', data=raw, method=method, headers={'content-type': 'application/json', 'authorization': self.headers.get('authorization') or '', 'x-forwarded-for': self.headers.get('x-test-ip') or '10.0.0.1'})
                 try:
                     with urllib.request.urlopen(rq) as r: return self.send(r.status, r.read())
                 except urllib.error.HTTPError as e: return self.send(e.code, e.read())

@@ -1,15 +1,16 @@
 -- The functions the app may call. Every one checks who is asking; none trusts what the phone says.
 
 -- ---------- signing up and in (the "account" edge function calls the first three with its own key) ----------
+-- These say no with an answer, not an error: an error would undo the count that cuts off guessing.
 create function app.address(login text) returns text language sql stable security definer set search_path = '' as $$
   select encode(substr(extensions.hmac(lower(btrim(login)), app.setting('pepper'), 'sha256'), 1, 20), 'hex') || '@id.invalid' $$;
 create function public.account_prepare(p_email text, p_handle text, p_from text) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare h text := app.clean_handle(p_handle); why text;
 begin
-  perform app.slow(coalesce(nullif(p_from, ''), 'unknown'), 'join', 12, interval '1 hour');
-  if p_email !~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$' or char_length(p_email) > 200 then perform app.fail('Enter your full email address, like you@example.com'); end if;
-  why := app.handle_problem(h); if why <> '' then perform app.fail(why); end if;
-  if exists (select 1 from auth.users where email = app.address(p_email)) then perform app.fail('There is already an account with that email. Log in instead.', 'PT409'); end if;
+  perform app.slow(coalesce(nullif(p_from, ''), 'unknown'), 'join', 30, interval '1 hour'); -- many phones can share one address
+  if p_email !~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$' or char_length(p_email) > 200 then return jsonb_build_object('no', 'Enter your full email address, like you@example.com', 'status', 400); end if;
+  why := app.handle_problem(h); if why <> '' then return jsonb_build_object('no', why, 'status', 400); end if;
+  if exists (select 1 from auth.users where email = app.address(p_email)) then return jsonb_build_object('no', 'There is already an account with that email. Log in instead.', 'status', 409); end if;
   return jsonb_build_object('address', app.address(p_email), 'handle', h);
 end $$;
 create function public.account_finish(p_id uuid, p_handle text) returns void language sql security definer set search_path = '' as $$ insert into app.profiles (id, handle, name) values (p_id, app.clean_handle(p_handle), '') $$;
@@ -46,7 +47,7 @@ begin
   if position('@' in l) > 1 then select id into u from auth.users where email = app.address(l); else select id into u from app.profiles where handle = app.clean_handle(l); end if;
   perform app.slow(coalesce(u::text, lower(l)), 'recover', 10, interval '1 hour');
   delete from app.recovery where who = u and code = encode(extensions.digest(upper(regexp_replace(p_code, '[^A-Za-z0-9]', '', 'g')) || u::text, 'sha256'), 'hex');
-  if not found then perform app.fail('That code doesn’t match this account.'); end if;
+  if not found then return null; end if;
   return u;
 end $$;
 create function public.trash_list() returns jsonb language sql stable security definer set search_path = '' as $$ select coalesce(jsonb_agg(jsonb_build_object('id', id, 'bucket', bucket, 'path', path)), '[]') from (select * from app.trash order by id limit 200) t $$;
@@ -63,7 +64,7 @@ begin
   else select u.email, u.encrypted_password into a, h from app.profiles p join auth.users u on u.id = p.id where p.handle = app.clean_handle(l); end if;
   -- an account that isn't there takes just as long to say no
   h := coalesce(h, '$2a$10$abcdefghijklmnopqrstuuJ0Zl0m1qk1b8u1Yb2c3d4e5f6g7h8i9');
-  if extensions.crypt(coalesce(p_password, ''), h) is distinct from h or a is null then perform app.fail('That email or username and password don’t match.'); end if;
+  if extensions.crypt(coalesce(p_password, ''), h) is distinct from h or a is null then return null; end if;
   return a;
 end $$;
 create function public.handle_free(p_handle text) returns jsonb language sql stable security definer set search_path = '' as $$ select jsonb_build_object('handle', app.clean_handle(p_handle), 'why', app.handle_problem(app.clean_handle(p_handle), auth.uid())) $$;
@@ -222,6 +223,12 @@ create function public.blocked() returns jsonb language plpgsql stable security 
 
 -- ---------- videos ----------
 create function app.used() returns bigint language sql stable security definer set search_path = '' as $$ select coalesce(sum(coalesce((metadata ->> 'size')::bigint, 0)), 0)::bigint from storage.objects where bucket_id in ('videos', 'pictures') $$;
+-- uploads that never became a post: their files go in the trash
+create function app.drop_ticket(t app.tickets) returns void language sql security definer set search_path = '' as $$
+  insert into app.trash (bucket, path) select o.bucket_id, o.name from storage.objects o where (o.bucket_id = 'videos' and o.name = t.who::text || '/' || t.code || '.mp4') or (o.bucket_id = 'pictures' and o.name = t.who::text || '/' || t.code || '.jpg');
+  delete from app.tickets where code = t.code $$;
+create function public.post_drop(p_code text) returns void language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.me(); k app.tickets; begin select * into k from app.tickets where code = p_code and who = u; if found then perform app.drop_ticket(k); end if; end $$;
 create function public.post_start(p_bytes bigint) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare u uuid := app.me(); c text;
 begin
@@ -229,14 +236,14 @@ begin
   if (select count(*) from app.posts where who = u and at > now() - interval '1 day') >= app.setting('posts_per_day')::int then perform app.fail('You’ve reached today’s limit for new videos. Try again tomorrow.', 'PT429'); end if;
   if p_bytes > app.setting('max_mb')::bigint * 1000000 then perform app.fail('That video is too big to post.', 'PT413'); end if;
   if app.used() + p_bytes > app.setting('room_mb')::bigint * 1000000 then perform app.fail('CutRoom’s video space is full right now. Your video is still on your phone. Try again soon.', 'PT507'); end if;
-  delete from app.tickets where who = u and at < now() - interval '1 day';
-  if (select count(*) from app.tickets where who = u) > 20 then perform app.fail('That’s a lot at once. Wait a little and try again.', 'PT429'); end if;
+  perform app.drop_ticket(k) from app.tickets k where k.at < now() - interval '1 day';
+  if (select count(*) from app.tickets where who = u) >= 6 then perform app.fail('That’s a lot at once. Wait a little and try again.', 'PT429'); end if;
   c := app.code(10); insert into app.tickets (code, who, bytes) values (c, u, p_bytes);
   return jsonb_build_object('code', c, 'video', u::text || '/' || c || '.mp4', 'cover', u::text || '/' || c || '.jpg');
 end $$;
 -- storage asks this before it takes a file
 create function public.can_put(p_bucket text, p_name text) returns boolean language sql stable security definer set search_path = '' as $$
-  select auth.uid() is not null and p_name like auth.uid()::text || '/%' and case
+  select auth.uid() is not null and p_name like auth.uid()::text || '/%' and app.used() < app.setting('room_mb')::bigint * 1000000 and case
     when p_bucket = 'videos' then exists (select 1 from app.tickets where who = auth.uid() and p_name = who::text || '/' || code || '.mp4')
     when p_bucket = 'pictures' then exists (select 1 from app.tickets where who = auth.uid() and p_name = who::text || '/' || code || '.jpg')
       or (p_name ~ '^[0-9a-f-]{36}/(avatar|banner)-[A-Za-z0-9]{4,20}\.jpg$' and (select count(*) from storage.objects where bucket_id = 'pictures' and name like auth.uid()::text || '/%-%.jpg') < 24)
@@ -552,7 +559,7 @@ end $$;
 
 -- ---------- who may call what ----------
 do $$ declare f record; begin
-  for f in select p.oid::regprocedure sig, n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' or (n.nspname = 'public' and p.proname in ('account_prepare', 'account_finish', 'account_recover', 'account_leaving', 'trash_list', 'trash_done', 'claim_check', 'claim_owner', 'sign_in_name', 'handle_free', 'me', 'unread', 'celebrated', 'save_profile', 'my_awards', 'wear', 'recovery_code', 'made_edit', 'profile', 'profile_posts', 'collaborators', 'people', 'find_people', 'follow', 'block', 'blocked', 'post_start', 'can_put', 'post_new', 'post_edit', 'post_remove', 'post_get', 'feed', 'find_posts', 'trending', 'like_post', 'save_post', 'repost', 'viewed', 'shared', 'collab_answer', 'collab_set', 'comments', 'comment_add', 'comment_remove', 'comment_like', 'notices', 'chat_open', 'chat_get', 'chats', 'messages', 'say', 'chat_read', 'chat_answer', 'chat_set', 'message_remove', 'report', 'mod_queue', 'mod_act', 'owner_stats'))
+  for f in select p.oid::regprocedure sig, n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' or (n.nspname = 'public' and p.proname in ('account_prepare', 'account_finish', 'account_recover', 'account_leaving', 'trash_list', 'trash_done', 'claim_check', 'claim_owner', 'sign_in_name', 'handle_free', 'me', 'unread', 'celebrated', 'save_profile', 'my_awards', 'wear', 'recovery_code', 'made_edit', 'profile', 'profile_posts', 'collaborators', 'people', 'find_people', 'follow', 'block', 'blocked', 'post_start', 'post_drop', 'can_put', 'post_new', 'post_edit', 'post_remove', 'post_get', 'feed', 'find_posts', 'trending', 'like_post', 'save_post', 'repost', 'viewed', 'shared', 'collab_answer', 'collab_set', 'comments', 'comment_add', 'comment_remove', 'comment_like', 'notices', 'chat_open', 'chat_get', 'chats', 'messages', 'say', 'chat_read', 'chat_answer', 'chat_set', 'message_remove', 'report', 'mod_queue', 'mod_act', 'owner_stats'))
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
     if f.nspname = 'app' then continue; end if;

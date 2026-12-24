@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Plays out a small community against the real schema and edge function (see fake_supabase.py)."""
 import json, urllib.request, urllib.error, subprocess, sys, time
-B = 'http://127.0.0.1:8790'; R = []
+B = 'http://127.0.0.1:8790'; R = []; IP = ['10.0.0.1']
 def check(name, ok, detail=''): R.append(bool(ok)); print(('PASS ' if ok else 'FAIL ') + name + (f'  [{detail}]' if not ok or detail else ''), flush=True)
 def http(path, body=None, tok=None, method=None, raw=None, ctype='application/json'):
     d = raw if raw is not None else json.dumps(body or {}).encode()
-    rq = urllib.request.Request(B + path, data=d if method != 'GET' else None, method=method or 'POST', headers={'content-type': ctype, 'apikey': 'pub', **({'authorization': 'Bearer ' + tok} if tok else {})})
+    rq = urllib.request.Request(B + path, data=d if method != 'GET' else None, method=method or 'POST', headers={'content-type': ctype, 'apikey': 'pub', 'x-test-ip': IP[0], **({'authorization': 'Bearer ' + tok} if tok else {})})
     try:
         with urllib.request.urlopen(rq) as r: t = r.read(); return r.status, json.loads(t) if t and b'{' in t[:1] + t[-1:] or t[:1] in (b'[', b'"', b'n', b't', b'f') or t[:1].isdigit() else t
     except urllib.error.HTTPError as e: t = e.read(); return e.code, json.loads(t) if t else None
@@ -15,7 +15,7 @@ def refused(q):
 def sql(q): return subprocess.run(['psql','-h','127.0.0.1','-p','54329','-U','postgres','-d','cutroom','-qAt','-v','ON_ERROR_STOP=1','-c',q],capture_output=True,text=True,check=True).stdout.strip()
 class U:
     def __init__(s, handle, email=None, pw='correct horse 9'):
-        s.h, s.pw, s.email = handle, pw, email or handle + '@mail.com'
+        s.h, s.pw, s.email = handle, pw, email or handle + '@mail.com'; IP[0] = f'10.{len(handle)}.{sum(map(ord, handle)) % 250}.7'
         st, a = http('/functions/v1/account', {'do': 'join', 'email': s.email, 'handle': handle, 'password': pw}); assert st == 200, a
         s.address = a['address']; st, t = http('/auth/v1/token?grant_type=password', {'email': a['address'], 'password': pw}); assert st == 200, t
         s.t = t['access_token']; s.refresh = t['refresh_token']; s.id = t['user']['id']
@@ -35,7 +35,7 @@ check('a username is stored in small letters', ben('me')['h'] == 'ben.k'); check
 st, d = http('/functions/v1/account', {'do': 'join', 'email': 'ANA@mail.com ', 'handle': 'ana2', 'password': 'longenough1'}); check('one account for each email', st == 409, d)
 st, d = http('/functions/v1/account', {'do': 'join', 'email': 'new@mail.com', 'handle': 'ANA', 'password': 'longenough1'}); check('usernames are unique', st == 400 and 'taken' in d['message'], d)
 for login in ('ana', '@Ana', 'ana@MAIL.com', ' ana@mail.com '): check(f'“{login}” finds the account', anon('sign_in_name', login=login, password=ana.pw)[1] == ana.address)
-st, d = anon('sign_in_name', login='nobody', password='whatever 12'); st2, d2 = anon('sign_in_name', login='ana', password='whatever 12'); st3, d3 = anon('sign_in_name', login='ana@mail.com', password='whatever 12'); check('a wrong password, an unknown name and a known email all get the same answer', st == st2 == st3 == 400 and d == d2 == d3, [d, d2, d3]); check('a wrong password is refused', http('/auth/v1/token?grant_type=password', {'email': ana.address, 'password': 'x'})[0] == 400)
+st, d = anon('sign_in_name', login='nobody', password='whatever 12'); st2, d2 = anon('sign_in_name', login='ana', password='whatever 12'); st3, d3 = anon('sign_in_name', login='ana@mail.com', password='whatever 12'); check('a wrong password, an unknown name and a known email all get the same answer', st == st2 == st3 == 200 and d is d2 is d3 is None, [d, d2, d3]); check('a wrong password is refused', http('/auth/v1/token?grant_type=password', {'email': ana.address, 'password': 'x'})[0] == 400)
 me = ana('me', off=-360); check('a new account starts at level 1 with the early title waiting', me['l'] == 1 and me['stats']['early'] == 1 and any(f.get('award', {}).get('key') == 't_early' for f in me['fresh']), me['fresh'])
 ana('celebrated', upto=me['fresh'][-1]['id']); check('shown once', ana('me')['fresh'] == [])
 # ---- nothing without signing in, nothing directly
@@ -132,8 +132,18 @@ check('comments slow down', cy.st == 429, cy.st)
 sql("update app.settings set value='paid' where key='posting'"); cy('post_start', bytes=10); check('posting can be put behind a plan later', cy.st == 402 and cy('me')['may_post'] is False); sql("update app.settings set value='open' where key='posting'"); sql("update app.settings set value='0' where key='room_mb'"); cy('post_start', bytes=10); check('full space is said plainly', cy.st == 507); sql("update app.settings set value='900' where key='room_mb'")
 for i in range(41): st, d = anon('sign_in_name', login='someone.else', password=f'guess {i}')
 check('guessing passwords is cut off', st == 429, [st, d])
+for i in range(11): st, d = http('/functions/v1/account', {'do': 'reset', 'login': 'cy_99', 'code': f'AAAA-BBBB-{i:04d}', 'password': 'another good 1'})
+check('so is guessing recovery codes', st == 429, [st, d]); sql("delete from app.rate where what='recover'")
+for i in range(31): st, d = http('/functions/v1/account', {'do': 'join', 'email': 'ana@mail.com', 'handle': f'probe{i}', 'password': 'longenough1'})
+check('and trying emails to see who is here', st == 429, [st, d]); sql("delete from app.rate where what='join'")
 # ---- getting back in
 code = cy('recovery_code'); check('a recovery code', len(code) == 14, code); st, d = http('/functions/v1/account', {'do': 'reset', 'login': 'cy_99', 'code': 'AAAA-BBBB-CCCC', 'password': 'another good 1'}); check('a wrong code is refused', st == 400, d); st, d = http('/functions/v1/account', {'do': 'reset', 'login': '@cy_99', 'code': code.lower(), 'password': 'another good 1'}); check('the right one works', st == 200 and http('/auth/v1/token?grant_type=password', {'email': d['address'], 'password': 'another good 1'})[0] == 200, d); st, d = http('/functions/v1/account', {'do': 'reset', 'login': 'cy_99', 'code': code, 'password': 'another good 2'}); check('only once', st == 400)
+# ---- uploads that never became a post
+def up(u, t): [http(f'/storage/v1/object/{b}/{n}', tok=u.t, raw=b'x' * 1000, ctype=ct) for b, n, ct in (('videos', t['video'], 'video/mp4'), ('pictures', t['cover'], 'image/jpeg'))]
+t = cy('post_start', bytes=1000); up(cy, t); ben('post_drop', code=t['code']); check('nobody else can drop my upload', sql(f"select count(*) from app.tickets where code='{t['code']}'") == '1'); cy('post_drop', code=t['code']); st, d = http('/functions/v1/account', {'do': 'sweep'}); check('a cancelled upload leaves nothing', d['removed'] == 2 and sql(f"select count(*) from storage.objects where name like '%{t['code']}%'") == '0', d)
+t = cy('post_start', bytes=1000); up(cy, t); sql(f"update app.tickets set at=now()-interval '2 days' where code='{t['code']}'"); t2 = ben('post_start', bytes=1000); st, d = http('/functions/v1/account', {'do': 'sweep'}); check('nor does one that was left half way', d['removed'] == 2, d); ben('post_drop', code=t2['code'])
+for i in range(7): t = cy('post_start', bytes=10)
+check('only a few uploads at a time', cy.st == 429, cy.st); sql("delete from app.tickets"); sql("update app.settings set value='0' where key='room_mb'"); st, d = http(f'/storage/v1/object/pictures/{cy.id}/avatar-abcd1234.jpg', tok=cy.t, raw=b'x', ctype='image/jpeg'); check('full space takes no files at all', st == 403, [st, d]); sql("update app.settings set value='900' where key='room_mb'")
 # ---- removing and leaving
 ana('post_remove', id=p2['id']); check('others can’t delete a video', ana.st == 403); ben('post_remove', id=p2['id']); st, d = http('/functions/v1/account', {'do': 'sweep'}); check('deleted videos leave no files', d['removed'] == 2 and http('/storage/v1/object/public/videos/' + p2['video'], method='GET')[0] == 404, d)
 st, d = http('/functions/v1/account', {'do': 'leave'}); check('leaving needs you signed in', st == 401); st, d = http('/functions/v1/account', {'do': 'leave'}, tok=ana.t); check('leaving removes everything', st == 200 and sql(f"select (select count(*) from auth.users where id='{ana.id}') + (select count(*) from app.profiles where id='{ana.id}') + (select count(*) from app.posts where who='{ana.id}') + (select count(*) from app.messages where who='{ana.id}') + (select count(*) from storage.objects where name like '{ana.id}/%') + (select count(*) from app.trash)") == '0', d)
