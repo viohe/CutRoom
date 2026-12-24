@@ -25,7 +25,7 @@ async def main():
         # copy effects keeps effect keyframes
         await reset()
         r = await E("""(()=>{ const c=clipsOn(mainTrack().id)[0]; const f=makeFx('rgb'); const key=Object.keys(f.p)[0]; c.fx=[f]; const path=`fx.${f.id}.${key}`; c.kf[path]=[{t:0,v:0.1,e:'linear'},{t:1,v:0.9,e:'linear'}]; UI.sel=c.id; UI.fxCat='Retro'; UI.openPanel('fx'); window.__path=path; return path; })()""")
-        await page.click('text=Copy these effects to every main clip')
+        await page.click('text=Copy to every main clip')
         check('copied effects keep keyframes', await E("clipsOn(mainTrack().id).every(o=>o.kf[__path] && o.kf[__path].length===2)"))
         # keyframe arrows stay inside the clip after a split
         await reset()

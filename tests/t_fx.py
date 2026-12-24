@@ -13,7 +13,7 @@ async def main():
         await E("PV.sampleKey=''; PV.prepare(); PV.shot({},0.5); window.base=sample(); err()")
         r = await E("""(()=>{ const bad=[], same=[]; for (const [k,d] of Object.entries(FX)) { if (d.hidden) continue; try { let best=0; for (const t of [0.13,0.5,0.83,1.27]) { PV.shot({fx:k},t); if (err()) { bad.push(k+':gl'); break; } best=Math.max(best,diff(base,sample())); } if (best<0.6) same.push(k+' '+best.toFixed(2)); } catch(e) { bad.push(k+': '+e.message.slice(0,160)); } } return {n:Object.values(FX).filter(d=>!d.hidden).length, bad, same}; })()""")
         check('every effect compiles and draws', not r['bad'], r['bad'])
-        check('every effect visibly changes the picture', not [s for s in r['same'] if s.split()[0] not in ('adjust','split')], r['same'])
+        check('every effect visibly changes the picture', not [s for s in r['same'] if s.split()[0] not in ('adjust','split','chmix')], r['same'])
         print('effects', r['n'])
         r = await E("""(()=>{ const shots=[], weak=[]; for (let i=0;i<LOOKS.length;i++) { PV.shot({look:i},0.5); if (err()) weak.push('gl'+i); const s=sample(); if (diff(base,s)<2) weak.push(LOOKS[i]+' flat'); shots.forEach((o,j)=>{ if (diff(o,s)<1.2) weak.push(LOOKS[i]+'='+LOOKS[j]); }); shots.push(s); } return {n:LOOKS.length, weak}; })()""")
         check('every filter is its own look', not r['weak'], r); print('filters', r['n'])

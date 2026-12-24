@@ -12,7 +12,7 @@ async def main():
                 fut = asyncio.ensure_future(E(TIME)); await page.wait_for_timeout(200); await page.tap('#btnPlay'); ms = await fut
                 check(f'{what} {i+1} responds quickly', ms < 250, f'{ms:.0f} ms')
                 await page.wait_for_timeout(900)
-        await page.tap('#btnStart'); await page.wait_for_timeout(300)
+        await E("Player.seek(0)"); await page.wait_for_timeout(300)
         await page.tap('#btnPlay'); await page.wait_for_timeout(400)
         a = await E("({s:document.getElementById('timeline').scrollLeft, tr:document.getElementById('tlContent').style.transform, x:document.querySelector('.clip').getBoundingClientRect().x, t:Player.t, pps:UI.pps})")
         await page.wait_for_timeout(800)

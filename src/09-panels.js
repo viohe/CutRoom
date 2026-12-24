@@ -6,7 +6,9 @@ const note = (text) => h('p', { class: 'note' }, text);
 const heading = (text) => h('h3', null, text);
 const btn = (label, fn, cls) => h('button', { onclick: fn, class: cls }, label);
 const line = (...kids) => h('div', { class: 'line' }, ...kids);
-const chips = (options, current, pick) => h('div', { class: 'chips', style: options.every((o) => String(o[1]).length <= 8) && options.length > 4 ? `display:grid;grid-template-columns:repeat(${options.length <= 8 ? Math.ceil(options.length / 2) : 4},1fr)` : '' }, options.map(([v, label]) => btn(label, () => pick(v), v === current ? 'on' : '')));
+/* choices in even columns: as many as the longest word allows, and never one stretched out alone */
+const chipCols = (labels) => { const n = labels.length, long = Math.max(0, ...labels.map((s) => String(s).length)), most = long <= 6 ? 4 : long <= 11 ? 3 : 2; if (n <= most) return n; for (let c = most; c > 1; c--) if (n % c === 0) return c; return most; };
+const chips = (options, current, pick) => h('div', { class: 'chips', style: `grid-template-columns:repeat(${chipCols(options.map((o) => o[1]))},minmax(0,1fr))` }, options.map(([v, label]) => btn(label, () => pick(v), v === current ? 'on' : '')));
 const kfSignature = (c) => 'k' + Object.values(c.kf).flat().filter((f) => Math.abs(f.t - (Player.t - c.start)) < 0.05).length;
 
 function rangeInput(o, label) {
@@ -103,7 +105,7 @@ function easingSection(b, c) {
   b.append(heading('Keyframe easing'));
   if (!here.length) { b.append(note('Use the arrows to jump to a keyframe, then choose how it moves to the next one.')); return; }
   const cur = Array.isArray(here[0].e) ? '' : here[0].e;
-  b.append(chips([['linear', 'Linear'], ['easeIn', 'Ease in'], ['easeOut', 'Ease out'], ['easeInOut', 'Smooth'], ['hold', 'Hold']], cur, (v) => edit(() => here.forEach((k) => { k.e = v; }))), curveEditor(c, here));
+  b.append(chips([['linear', 'Straight'], ['easeIn', 'Ease in'], ['easeOut', 'Ease out'], ['easeInOut', 'Smooth'], ['hold', 'Jump'], ['over', 'Overshoot'], ['snap', 'Snap'], ['slowmo', 'Linger']], cur, (v) => edit(() => here.forEach((k) => { k.e = v; }))), curveEditor(c, here));
 }
 function mediaGrid(assets, onTap, checked) {
   return h('div', { class: 'pick' }, assets.map((a) => {
@@ -237,6 +239,20 @@ const Voice = {
   stop() { if (this.rec && this.rec.state !== 'inactive') this.rec.stop(); }
 };
 
+/* ---------- effect stacks kept for every project ---------- */
+const Presets = {
+  list: [],
+  async load() { try { this.list = (await Store.get('kv', 'presets')) || []; } catch (e) { /* none yet */ } },
+  keep() { if (Saver.off) return UI.toast('Nothing can be stored here right now'); Store.put('kv', 'presets', this.list).catch((e) => UI.toast(storageMessage(e))); },
+  save(c) {
+    const kf = Object.fromEntries(Object.entries(c.kf).filter(([k]) => k.startsWith('fx.')).map(([k, v]) => [k, clone(v)]));
+    Sheet.name({ title: 'Name this preset', value: 'My look ' + (this.list.length + 1), label: 'Preset name', done: (name) => { this.list.unshift({ id: uid('s'), name, fx: clone(c.fx), kf }); this.keep(); UI.fxCat = 'Saved'; UI.fxFind = ''; UI.toast('Saved. It’s in the Saved tab, in every project.'); UI.renderPanel(); } });
+  },
+  /* fresh ids, so the same preset can be used twice on one clip */
+  use(c, s) { for (const f of s.fx) { const id = uid('f'); c.fx.push({ ...clone(f), id }); for (const [k, v] of Object.entries(s.kf || {})) if (k.startsWith(`fx.${f.id}.`)) c.kf[k.replace(f.id, id)] = clone(v); UI.fxSel = id; } },
+  menu(s) { Sheet.open({ title: s.name, sub: `${s.fx.length} ${s.fx.length === 1 ? 'effect' : 'effects'}`, rows: [{ icon: 'edit', label: 'Rename', fn: () => Sheet.name({ title: 'Rename preset', value: s.name, label: 'Preset name', done: (v) => { s.name = v; this.keep(); UI.renderPanel(); } }) }, { icon: 'trash', label: 'Delete preset', danger: true, fn: () => { this.list = this.list.filter((x) => x !== s); this.keep(); UI.renderPanel(); } }] }); }
+};
+
 /* ---------- panels ---------- */
 const PANELS = {
   add: { title: 'Add', render(b) {
@@ -262,53 +278,64 @@ const PANELS = {
   } },
   text: { title: 'Text', clip: true, render(b, c) {
     if (c.type !== 'text') return b.append(note('Select a text clip.'));
-    const T = c.text;
-    const area = h('textarea', { rows: 2, 'aria-label': 'Text' });
+    const T = c.text, tabs = ['Styles', 'Font', 'Color', 'Edges', 'Box', 'Shape'], tab = tabs.includes(UI.textTab) ? UI.textTab : 'Styles';
+    const area = h('textarea', { rows: 2, 'aria-label': 'Text', placeholder: 'Your words' });
     area.value = T.str;
     area.addEventListener('input', () => { liveStart(); T.str = area.value; Player.dirty = true; saveSoon(); });
     area.addEventListener('change', () => { liveEnd(); UI.refresh(); saveSoon(); });
-    const color = (label, key) => h('label', { class: 'line' }, h('input', { type: 'color', value: T[key], oninput: (e) => { liveStart(); T[key] = e.target.value; Player.dirty = true; }, onchange: () => { liveEnd(); UI.refresh(); saveSoon(); } }), label);
-    b.append(area, heading('Styles'), (PV.prepare(), PV.grid(Object.entries(TEXT_PRESETS).map(([k, v]) => PV.tile(v[0], { text: k }, false, () => edit(() => { c.text = textPreset(k, c.text.str); }))))),
-      heading('Font'), h('select', { 'aria-label': 'Font', onchange: (e) => edit(() => { T.font = e.target.value; }) }, Object.keys(FONTS).map((f) => h('option', { value: f, selected: f === T.font }, f))),
-      slider('Size', { min: 3, max: 32, step: 0.5, get: () => c.text.size, set: (v) => { c.text.size = v; } }),
-      slider('Outline', { min: 0, max: 20, step: 1, get: () => c.text.stroke, set: (v) => { c.text.stroke = v; } }),
-      slider('Spacing', { min: -5, max: 40, step: 1, get: () => c.text.spacing, set: (v) => { c.text.spacing = v; } }),
-      slider('Shadow', { min: 0, max: 1, step: 0.05, fmt: fmtPct, get: () => c.text.shadow, set: (v) => { c.text.shadow = v; } }),
-      slider('Glow', { min: 0, max: 1, step: 0.05, fmt: fmtPct, get: () => c.text.glow, set: (v) => { c.text.glow = v; } }),
-      heading('Color'), line(color('Text', 'color'), color('Outline', 'strokeColor'), color('Box', 'bgColor')),
-      heading('Layout'), line(chips([['left', 'Left'], ['center', 'Center'], ['right', 'Right']], T.align, (v) => edit(() => { T.align = v; })),
-        btn('Box', () => edit(() => { T.bg = T.bg === 'none' ? 'box' : 'none'; }), T.bg !== 'none' ? 'on' : ''),
-        btn('All caps', () => edit(() => { T.upper = !T.upper; }), T.upper ? 'on' : '')),
-      heading('Next'), line(btn('Animate', () => UI.openPanel('animate')), btn('Position and keyframes', () => UI.openPanel('transform'))));
+    const color = (label, key) => h('label', { class: 'line swatch' }, h('input', { type: 'color', 'aria-label': label, value: T[key] || TEXT_DEFAULT[key] || T.color, oninput: (e) => { liveStart(); T[key] = e.target.value; Player.dirty = true; }, onchange: () => { liveEnd(); UI.refresh(); saveSoon(); } }), label);
+    const base = (k) => (k === 'boxOpacity' ? oldBox(T) : TEXT_DEFAULT[k]);
+    const num = (k, name) => { const [label, lo, hi, step] = TEXT_NUM[k]; if (T[k] === undefined) T[k] = base(k); return kfRow(c, 'text.' + k, name || label, lo, hi, step, hi === 1 ? fmtPct : ['slant', 'angle'].includes(k) ? (v) => Math.round(v) + '°' : undefined, base(k), base(k)); };
+    b.append(area, h('div', { class: 'tabs' }, tabs.map((k) => btn(k, () => { UI.textTab = k; UI.renderPanel(); }, k === tab ? 'on' : ''))));
+    if (tab === 'Styles') { PV.prepare(); return b.append(PV.grid(Object.entries(TEXT_PRESETS).map(([k, v]) => PV.tile(v[0], { text: k }, false, () => edit(() => { c.text = textPreset(k, c.text.str); for (const q of Object.keys(c.kf)) if (q.startsWith('text.')) delete c.kf[q]; }))))); }
+    if (tab === 'Font') { Fonts.need(Object.keys(FONTS)); return b.append(h('div', { class: 'fonts list' }, Object.keys(FONTS).map((f) => h('button', { class: f === T.font ? 'on' : '', 'aria-label': f, style: `font-family:${FONTS[f]};font-weight:${FONT_WEIGHT[f] || 400}`, onclick: () => edit(() => { T.font = f; }) }, f === 'System' ? 'iPhone' : f)))); }
+    if (tab === 'Color') b.append(heading('Letters'), chips([['solid', 'One color'], ['linear', 'Gradient'], ['hollow', 'Hollow']], T.hollow ? 'hollow' : T.paint, (v) => edit(() => { T.hollow = v === 'hollow'; if (T.hollow) { if (!T.stroke) T.stroke = 2; } else T.paint = v; })),
+      ...(T.hollow ? [note('Only the outline shows. Its width and color are under Edges.')] : [line(color('Color', 'color'), T.paint === 'linear' ? color('Second color', 'color2') : null), T.paint === 'linear' ? num('angle') : null]).filter(Boolean));
+    if (tab === 'Edges') b.append(heading('Outline'), num('stroke', 'Width'), num('stroke2', 'Second'), line(color('Outline', 'strokeColor'), color('Second', 'stroke2Color')),
+      heading('Shadow'), num('shadow', 'Strength'), num('shadowX', 'Across'), num('shadowY', 'Down'), num('shadowBlur', 'Softness'), line(color('Shadow color', 'shadowColor')),
+      heading('Glow'), num('glow', 'Strength'), line(...[color('Glow color', 'glowColor'), T.glowColor ? btn('Match the letters', () => edit(() => { T.glowColor = ''; })) : null].filter(Boolean)));
+    if (tab === 'Box') b.append(heading('Behind the words'), chips([['none', 'None'], ['box', 'Each line'], ['block', 'One box']], T.bg, (v) => edit(() => { T.bg = v; })), ...(T.bg === 'none' ? [] : [line(color('Box color', 'bgColor')), num('boxOpacity', 'Strength'), num('boxPad', 'Size'), num('boxRound', 'Corners')]));
+    if (tab === 'Shape') b.append(heading('Size and spacing'), num('size'), num('spacing', 'Letters apart'), num('lead', 'Lines apart'), heading('Bend and lean'), num('curve'), num('slant'), heading('Layout'), chips([['left', 'Left'], ['center', 'Center'], ['right', 'Right']], T.align, (v) => edit(() => { T.align = v; })), h('div', { class: 'duo' }, btn('All caps', () => edit(() => { T.upper = !T.upper; }), T.upper ? 'on' : ''), btn('Position and 3D', () => UI.openPanel('transform'))));
+    easingSection(b, c);
   } },
   fx: { title: 'Effects', clip: true, render(b, c) {
-    const cats = FX_CATS;
-    if (!cats.includes(UI.fxCat)) UI.fxCat = 'Blur';
-    b.append(h('div', { class: 'tabs' }, cats.map((k) => btn(k, () => { UI.fxCat = k; UI.renderPanel(); }, k === UI.fxCat ? 'on' : ''))),
-      (PV.prepare(), PV.grid(Object.entries(FX).filter(([, d]) => d.cat === UI.fxCat && !d.hidden).map(([type, d]) => PV.tile(d.name, { fx: type }, c.fx.some((f) => f.type === type), () => {
-        edit(() => c.fx.push(makeFx(type)));
-        UI.toast(d.name + ' added. Its sliders are below.');
-      })))));
-    if (!c.fx.length) return b.append(note('Effects stack from top to bottom. Each slider can be keyframed.'));
+    const cats = ['Saved', ...FX_CATS]; if (!cats.includes(UI.fxCat)) UI.fxCat = c.type === 'text' || c.type === 'shape' ? 'Layer styles' : 'Blur';
+    PV.prepare();
+    const add = (type) => { edit(() => { const f = makeFx(type); c.fx.push(f); UI.fxSel = f.id; }); UI.toast(FX[type].name + ' added. Its controls are below.'); };
+    const tile = ([type, d]) => PV.tile(d.name, { fx: type }, c.fx.some((f) => f.type === type), () => add(type));
+    const tiles = h('div', { class: 'list tilebox' }), tabs = h('div', { class: 'tabs' }, cats.map((k) => btn(k, () => { UI.fxCat = k; UI.renderPanel(); }, k === UI.fxCat ? 'on' : '')));
+    const find = h('input', { type: 'search', class: 'find', placeholder: 'Search effects', 'aria-label': 'Search effects', autocomplete: 'off' }); find.value = UI.fxFind || '';
+    const draw = () => {
+      const q = (UI.fxFind || '').trim().toLowerCase(); tabs.hidden = !!q;
+      if (q) { const list = Object.entries(FX).filter(([, d]) => !d.hidden && (d.name + ' ' + d.cat).toLowerCase().includes(q)); return tiles.replaceChildren(list.length ? PV.grid(list.map(tile)) : note('Nothing by that name. Try “glow”, “shake” or “film”.')); }
+      if (UI.fxCat === 'Saved') return tiles.replaceChildren(...(Presets.list.length ? [PV.grid(Presets.list.map((s) => { const el = PV.tile(s.name, { stack: s.id }, false, () => { edit(() => Presets.use(c, s)); UI.toast(s.name + ' added'); }); onHold(el, () => Presets.menu(s)); return el; })), note('Hold one to rename or delete it.')] : [note('Set up some effects you like, tap “Save as a preset” under them, and they show up here in every project.')]));
+      tiles.replaceChildren(PV.grid(Object.entries(FX).filter(([, d]) => d.cat === UI.fxCat && !d.hidden).map(tile)));
+    };
+    find.addEventListener('input', () => { UI.fxFind = find.value; draw(); }); draw();
+    b.append(h('label', { class: 'findrow foot' }, icon('search'), find), tabs, tiles);
+    if (!c.fx.length) return b.append(h('p', { class: 'note foot' }, 'Effects stack from top to bottom. Every number can be typed and animated.'));
+    if (UI.fxSel !== '' && !c.fx.some((f) => f.id === UI.fxSel)) UI.fxSel = c.fx[c.fx.length - 1].id;
     b.append(heading('On this clip'));
     c.fx.forEach((f, i) => {
       const d = FX[f.type];
       if (!d) return; // saved by a newer version
-      const move = (dir) => edit(() => { c.fx.splice(i, 1); c.fx.splice(i + dir, 0, f); });
-      const card = h('div', { class: 'fxcard' }, h('div', null, h('b', null, f.name || d.name),
-        i > 0 ? btn('↑', () => move(-1)) : null, i < c.fx.length - 1 ? btn('↓', () => move(1)) : null,
-        btn(f.on ? 'On' : 'Off', () => edit(() => { f.on = !f.on; }), f.on ? 'on' : ''),
-        btn('Remove', () => edit(() => { c.fx.splice(i, 1); for (const k of Object.keys(c.kf)) if (k.startsWith(`fx.${f.id}.`)) delete c.kf[k]; }))));
+      const open = f.id === UI.fxSel, move = (dir) => edit(() => { c.fx.splice(i, 1); c.fx.splice(i + dir, 0, f); });
+      const card = h('div', { class: 'fxcard' + (f.on ? '' : ' off') }, h('div', null, h('button', { class: 'fxname', 'aria-expanded': open ? 'true' : 'false', onclick: () => { UI.fxSel = open ? '' : f.id; UI.renderPanel(); Over.draw(); } }, icon(open ? 'down' : 'right'), h('b', null, f.name || d.name)),
+        h('button', { class: 'mini' + (f.on ? '' : ' on'), 'aria-label': (f.on ? 'Turn off ' : 'Turn on ') + d.name, onclick: () => edit(() => { f.on = !f.on; }) }, icon(f.on ? 'eye' : 'eyeoff')),
+        h('button', { class: 'mini danger', 'aria-label': 'Remove ' + d.name, onclick: () => edit(() => { c.fx.splice(i, 1); for (const k of Object.keys(c.kf)) if (k.startsWith(`fx.${f.id}.`)) delete c.kf[k]; }) }, icon('trash'))));
+      b.append(card);
+      if (!open) return;
+      if (Over.points(f).length) card.append(note('Drag the dots on the picture to place it.'));
+      if (d.feedback) card.append(note('Trails build up while the video plays and in the export.'));
       if (d.hidden && ['wheels', 'curves', 'hsl'].includes(f.type)) { card.append(line(btn('Edit in Color', () => { UI.colorTab = { wheels: 'Wheels', curves: 'Curves', hsl: 'Mixer' }[f.type]; UI.openPanel('color'); }))); }
       else for (const [key, label, min, max, dflt] of d.params) {
-        if (d.choices && d.choices[key]) card.append(h('div', { class: 'row' }, h('label', null, label), h('select', { 'aria-label': label, onchange: (e) => edit(() => { f.p[key] = +e.target.value; }) }, d.choices[key].map((n, j) => h('option', { value: j, selected: j === Math.round(f.p[key]) }, n)))));
+        if (d.choices && d.choices[key]) card.append(h('div', { class: 'row pickrow' }, h('label', null, label), h('select', { 'aria-label': label, onchange: (e) => edit(() => { f.p[key] = +e.target.value; }) }, d.choices[key].map((n, j) => h('option', { value: j, selected: j === Math.round(f.p[key]) }, n)))));
         else card.append(kfRow(c, `fx.${f.id}.${key}`, label, min, max, max - min > 20 ? 1 : 0.01, undefined, 0, dflt));
       }
-      if (f.color) card.append(h('div', { class: 'row' }, h('label', null, f.type === 'chroma' ? 'Key color' : 'Color'), h('input', { type: 'color', value: f.color, 'aria-label': 'Color', oninput: (e) => { liveStart(); f.color = e.target.value; Player.dirty = true; }, onchange: () => { liveEnd(); UI.refresh(); saveSoon(); } })));
-      if (d.pulse !== undefined) card.append(line(btn('Pulse on beats', () => { edit(() => { f.beat = !f.beat; }); }, f.beat ? 'on' : '')));
-      b.append(card);
+      if (f.color) card.append(h('div', { class: 'row' }, h('label', null, f.type === 'chroma' ? 'Key color' : f.type === 'swapcolor' ? 'Color to change' : 'Color'), h('input', { type: 'color', value: f.color, 'aria-label': 'Color', oninput: (e) => { liveStart(); f.color = e.target.value; Player.dirty = true; }, onchange: () => { liveEnd(); UI.refresh(); saveSoon(); } })));
+      card.append(line(...[d.pulse !== undefined ? btn('Pulse on beats', () => { edit(() => { f.beat = !f.beat; }); }, f.beat ? 'on' : '') : null, c.fx.length > 1 ? btn('Earlier', () => i && move(-1)) : null, c.fx.length > 1 ? btn('Later', () => i < c.fx.length - 1 && move(1)) : null, btn('Reset', () => edit(() => { for (const [key, , , , v] of d.params) { delete c.kf[`fx.${f.id}.${key}`]; f.p[key] = v; } if (d.color) f.color = d.color; }))].filter(Boolean)));
     });
-    b.append(line(btn('Copy these effects to every main clip', () => { edit(() => {
+    b.append(h('div', { class: 'duo foot' }, btn('Save as a preset', () => Presets.save(c)), btn('Copy to every main clip', () => { edit(() => {
       for (const o of clipsOn(mainTrack().id)) if (o !== c) {
         for (const k of Object.keys(o.kf)) if (k.startsWith('fx.')) delete o.kf[k];
         o.fx = clone(c.fx);
@@ -323,14 +350,39 @@ const PANELS = {
       b.append(note('How strongly this layer changes what is under it.'), kfRow(c, 'opacity', 'Strength', 0, 1, 0.01, fmtPct, 0, 1));
       return easingSection(b, c);
     }
-    b.append(note('You can also drag the picture above, and pinch to resize or rotate.'),
-      kfRow(c, 'x', 'Left/right', -1, 1, 0.005, fmtPct), kfRow(c, 'y', 'Up/down', -1, 1, 0.005, fmtPct),
-      kfRow(c, 'scale', 'Scale', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'rot', 'Rotate', -180, 180, 1, (v) => Math.round(v) + '°'),
-      kfRow(c, 'opacity', 'Opacity', 0, 1, 0.01, fmtPct, 0, 1),
-      line(c.type === 'media' ? chips([['cover', 'Fill frame'], ['contain', 'Fit whole']], c.fit, (v) => edit(() => { c.fit = v; })) : null,
-        btn('Mirror', () => edit(() => { c.flip = !c.flip; }), c.flip ? 'on' : ''),
-        btn('Reset', () => edit(() => { for (const k of ['x', 'y', 'scale', 'rot', 'opacity']) delete c.kf[k]; Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0, opacity: 1, flip: false }); }))),
-      h('div', { class: 'row' }, h('label', null, 'Blend'), h('select', { 'aria-label': 'Blend mode', onchange: (e) => edit(() => { c.blend = e.target.value; }) }, BLENDS.map((m) => h('option', { value: m, selected: m === c.blend }, m)))));
+    const deg = (v) => Math.round(v) + '°';
+    if (c.type === 'camera') {
+      b.append(note('The camera moves over every layer below it. Put layers at different depths (Motion, 3D) to see them slide past each other.'),
+        heading('Position'), kfRow(c, 'x', 'Left/right', -1.5, 1.5, 0.005, fmtPct), kfRow(c, 'y', 'Up/down', -1.5, 1.5, 0.005, fmtPct), kfRow(c, 'scale', 'Zoom', 0.2, 5, 0.01, fmtPct, 0, 1), kfRow(c, 'z', 'Move in', -1.5, 1.2, 0.01, fmtPct),
+        heading('Turn'), kfRow(c, 'ry', 'Orbit', -90, 90, 1, deg), kfRow(c, 'rx', 'Tilt', -90, 90, 1, deg), kfRow(c, 'rot', 'Roll', -180, 180, 1, deg),
+        heading('Ready-made moves'), chips([['in', 'Push in'], ['out', 'Pull out'], ['orbit', 'Orbit'], ['pan', 'Pan'], ['hand', 'Handheld'], ['none', 'Clear']], '', (v) => { edit(() => {
+          const D = c.dur, set = (k, a, z) => { c.kf[k] = [{ t: 0, v: a, e: 'easeInOut' }, { t: D, v: z, e: 'linear' }]; };
+          for (const k of ['x', 'y', 'z', 'scale', 'rx', 'ry', 'rot']) delete c.kf[k]; Object.assign(c, { x: 0, y: 0, z: 0, scale: 1, rx: 0, ry: 0, rot: 0 }); delete c.wig;
+          if (v === 'in') set('scale', 1, 1.35); if (v === 'out') set('scale', 1.35, 1); if (v === 'orbit') { set('ry', -18, 18); c.scale = 1.2; } if (v === 'pan') { set('x', -0.08, 0.08); c.scale = 1.2; }
+          if (v === 'hand') { c.scale = 1.06; c.wig = { x: { a: 0.008, f: 1.1 }, y: { a: 0.008, f: 1.3 }, rot: { a: 0.7, f: 0.9 } }; }
+        }); if (v !== 'none') preview(c.start, Math.min(3, c.dur)); }));
+      return easingSection(b, c);
+    }
+    const tabs = ['Place', 'Stretch', '3D', 'Blur'], tab = tabs.includes(UI.moveTab) ? UI.moveTab : 'Place';
+    b.append(h('div', { class: 'tabs' }, tabs.map((k) => btn(k, () => { UI.moveTab = k; UI.renderPanel(); }, k === tab ? 'on' : ''))));
+    if (tab === 'Place') {
+      b.append(heading('Place'), kfRow(c, 'x', 'Left/right', -1, 1, 0.005, fmtPct), kfRow(c, 'y', 'Up/down', -1, 1, 0.005, fmtPct),
+        kfRow(c, 'scale', 'Scale', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'rot', 'Rotate', -180, 180, 1, deg), c.type === 'null' ? null : kfRow(c, 'opacity', 'Opacity', 0, 1, 0.01, fmtPct, 0, 1),
+        c.type === 'media' ? chips([['cover', 'Fill frame'], ['contain', 'Fit whole']], c.fit, (v) => edit(() => { c.fit = v; })) : null,
+        c.type === 'media' ? h('p', { class: 'note' }, 'Empty space past its sides') : null,
+        c.type === 'media' ? chips([['', 'Leave empty'], ['mirror', 'Mirror'], ['repeat', 'Repeat']], c.edge || '', (v) => edit(() => { if (v) c.edge = v; else delete c.edge; })) : null,
+        h('div', { class: 'duo' }, c.type === 'null' ? null : btn('Mirror', () => edit(() => { c.flip = !c.flip; }), c.flip ? 'on' : ''),
+          btn('Reset', () => edit(() => { for (const k of ['x', 'y', 'scale', 'rot', 'opacity', 'sx', 'sy', 'skew', 'rx', 'ry', 'z', 'ax', 'ay']) delete c.kf[k]; Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0, opacity: 1, sx: 1, sy: 1, skew: 0, rx: 0, ry: 0, z: 0, ax: 0, ay: 0, flip: false }); }))),
+        note('Or drag the picture, pull its corners to resize, and use the round handle to turn it.'));
+    } else if (tab === 'Stretch') {
+      b.append(heading('Stretch'), kfRow(c, 'sx', 'Width', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'sy', 'Height', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'skew', 'Lean', -60, 60, 1, deg),
+        heading('Anchor: the point it turns and grows around'), kfRow(c, 'ax', 'Across', -1, 1, 0.01, fmtPct), kfRow(c, 'ay', 'Down', -1, 1, 0.01, fmtPct),
+        h('div', { class: 'nine' }, [-0.5, 0, 0.5].flatMap((y) => [-0.5, 0, 0.5].map((x) => h('button', { 'aria-label': 'Anchor ' + ({ '-0.5': 'top', 0: 'middle', 0.5: 'bottom' })[y] + ' ' + ({ '-0.5': 'left', 0: 'center', 0.5: 'right' })[x], class: Math.abs(c.ax - x) < 0.01 && Math.abs(c.ay - y) < 0.01 ? 'on' : '', onclick: () => edit(() => { delete c.kf.ax; delete c.kf.ay; c.ax = x; c.ay = y; }) })))), note('You can also drag the blue target on the picture.'));
+    } else if (tab === '3D') {
+      b.append(heading('Turn in space'), kfRow(c, 'ry', 'Left/right', -180, 180, 1, deg), kfRow(c, 'rx', 'Up/down', -180, 180, 1, deg), kfRow(c, 'z', 'Depth', -1, 4, 0.01, fmtPct), note('Depth moves the layer toward or away from you. A Camera (main tools) then flies past layers at different depths.'));
+    } else {
+      b.append(heading('Motion blur'), slider('Amount', { min: 0, max: 2, step: 0.05, def: 0.5, fmt: fmtPct, get: () => c.mb || 0, set: (v) => { c.mb = v; } }), h('div', { class: 'duo' }, btn('Natural (50%)', () => edit(() => { c.mb = 0.5; }), c.mb === 0.5 ? 'on' : ''), btn('On every layer', () => { edit(() => { for (const o of P.clips) if (isVisual(o) && o.type !== 'adjust') o.mb = c.mb || 0.5; }); UI.toast('Motion blur is on for every layer'); })), note('Blurs the layer only while it moves: keyframes, animations, camera moves and layers it follows.'));
+    }
     easingSection(b, c);
   } },
   speed: { title: 'Speed', clip: true, render(b, c) {
@@ -340,7 +392,8 @@ const PANELS = {
       chips([[0.1, '0.1×'], [0.25, '0.25×'], [0.5, '0.5×'], [1, 'Normal'], [2, '2×'], [4, '4×'], [8, '8×']], c.sp.every((p) => Math.abs(p[1] - c.sp[0][1]) < 1e-6) ? c.sp[0][1] : 0, (s) => edit(() => flat(s))),
       line(btn('Keep clip length (stays on the beat)', () => { keepLength = !keepLength; UI.renderPanel(); }, keepLength ? 'on' : '')),
       heading('Speed graph'), Speed.graph(c), note(`Length now ${fmtTime(c.dur)}. Tap the line to add a dot, drag dots up for fast and down for slow.`),
-      heading('Ready-made ramps'), chips(Object.entries(RAMPS).map(([k, v]) => [k, v[0]]), '', (k) => { edit(() => { setSpeedShape(c, RAMPS[k][1], keepLength); delete c.spEdit; }); preview(c.start, Math.min(c.dur, 6)); }));
+      heading('Ready-made ramps'), chips(Object.entries(RAMPS).map(([k, v]) => [k, v[0]]), '', (k) => { edit(() => { setSpeedShape(c, RAMPS[k][1], keepLength); delete c.spEdit; }); preview(c.start, Math.min(c.dur, 6)); }),
+      heading('Choppy movement'), chips([[0, 'Off'], [24, '24 fps'], [15, '15 fps'], [12, '12 fps'], [8, '8 fps'], [4, '4 fps']], c.hold || 0, (v) => { edit(() => { if (v) c.hold = v; else delete c.hold; }); if (v) preview(c.start, Math.min(c.dur, 3)); }), note('Holds each picture for a moment, like stop motion or an old film.'));
   } },
   trans: { title: 'Transition', clip: true, render(b, c) {
     const list = clipsOn(c.trackId), prev = list[list.indexOf(c) - 1];
@@ -355,13 +408,18 @@ const PANELS = {
     b.append(line(btn('Remove all transitions', () => edit(() => P.clips.forEach((o) => { o.trIn = null; })))));
   } },
   animate: { title: 'Animate', clip: true, render(b, c) {
-    const all = c.type === 'text' ? { ...ANIMS, ...TEXT_ANIMS } : ANIMS;
+    const text = c.type === 'text', tabs = [['in', 'Coming in'], ['out', 'Going out'], ['loop', 'All the time']], tab = UI.animTab || 'in';
     PV.prepare();
-    const pick = (key, out) => (v) => { edit(() => { c[key] = v; }); if (v !== 'none') preview(out ? Math.max(c.start, clipEnd(c) - 1.2) : c.start, out ? 1.2 : Math.min(c.dur, 1.6)); };
-    const tiles = (list, key, out) => PV.grid(Object.entries(list).map(([v, name]) => (v === 'none' ? noneTile(c[key] === v, () => pick(key, out)(v))
-      : PV.tile(name, TEXT_ANIMS[v] ? { textAnim: v } : out ? { anim: v, out: true } : { anim: v }, c[key] === v, () => pick(key, out)(v)))));
-    b.append(heading('As it appears'), tiles(all, 'animIn', false), heading('As it leaves'), tiles(ANIMS, 'animOut', true),
-      slider('Length', { min: 0.1, max: 2, step: 0.05, fmt: fmtSec, get: () => c.animDur, set: (v) => { c.animDur = v; } }));
+    b.append(h('div', { class: 'tabs' }, tabs.map(([k, label]) => btn(label, () => { UI.animTab = k; UI.renderPanel(); }, k === tab ? 'on' : ''))));
+    if (tab === 'loop') {
+      const cur = c.animLoop || 'none', pick = (v) => { edit(() => { if (v === 'none') delete c.animLoop; else c.animLoop = v; }); if (v !== 'none') preview(c.start + Math.min(c.dur / 3, 0.8), Math.min(2, c.dur)); };
+      if (cur !== 'none') b.append(slider('Amount', { min: 0.1, max: 3, step: 0.05, def: 1, fmt: fmtPct, get: () => (c.loopAmt === undefined ? 1 : c.loopAmt), set: (v) => { c.loopAmt = v; } }), slider('Speed', { min: 0.1, max: 4, step: 0.05, def: 1, fmt: (v) => v.toFixed(2) + '×', get: () => c.loopSpeed || 1, set: (v) => { c.loopSpeed = v; } }));
+      return b.append(PV.grid([...Object.entries(LOOP_ANIMS), ...(text ? Object.entries(TEXT_LOOPS) : [])].map(([v, name]) => (v === 'none' ? noneTile(cur === v, () => pick(v)) : PV.tile(name, TEXT_LOOPS[v] ? { textLoop: v } : { loop: v }, cur === v, () => pick(v))))));
+    }
+    const out = tab === 'out', key = out ? 'animOut' : 'animIn';
+    const pick = (v) => { edit(() => { c[key] = v; }); if (v !== 'none') preview(out ? Math.max(c.start, clipEnd(c) - Math.max(1.2, (c.animOutDur || c.animDur) + 0.4)) : c.start, out ? 1.2 : Math.min(c.dur, 1.6)); };
+    if (c[key] !== 'none') b.append(slider('Length', { min: 0.1, max: Math.max(0.5, Math.min(5, c.dur / 2)), step: 0.05, def: 0.5, fmt: fmtSec, get: () => (out ? c.animOutDur || c.animDur : c.animDur), set: (v) => { if (out) c.animOutDur = v; else { if (!c.animOutDur) c.animOutDur = c.animDur; c.animDur = v; } } }));
+    b.append(PV.grid([...Object.entries(ANIMS), ...(text ? Object.entries(TEXT_ANIMS) : [])].map(([v, name]) => (v === 'none' ? noneTile(c[key] === v, () => pick(v)) : PV.tile(name, TEXT_ANIMS[v] ? { textAnim: v, out } : { anim: v, out }, c[key] === v, () => pick(v))))));
   } },
   volume: { title: 'Volume', clip: true, render(b, c) {
     b.append(kfRow(c, 'vol', 'Volume', 0, 2, 0.01, fmtPct, 0, 1),
@@ -384,6 +442,14 @@ const PANELS = {
       slider('Semitones', { min: -12, max: 12, step: 1, fmt: (v) => (v > 0 ? '+' : '') + v, get: () => c.pitch || 0, after: (v) => { c.pitch = v; } }));
   } },
   auto: { title: 'Auto sync', render: (b) => Auto.panel(b) },
+  layers: { title: 'Layers', render: (b) => Layers.panel(b) },
+  layer: { title: 'Layer', clip: true, render: (b, c) => Layers.one(b, c) },
+  align: { title: 'Align', render: (b) => Layers.alignPanel(b) },
+  view: { title: 'View', render: (b) => View.panel(b) },
+  graph: { title: 'Graph', clip: true, render: (b, c) => Graph.panel(b, c) },
+  masks: { title: 'Masks', clip: true, render: (b, c) => Masks.panel(b, c) },
+  shapes: { title: 'Shapes', render: (b) => Shapes.picker(b) },
+  shape: { title: 'Shape', clip: true, render: (b, c) => (c.type === 'shape' ? Shapes.panel(b, c) : b.append(note('Select a shape first.'))) },
   beats: { title: 'Beats', render(b) {
     b.append(h('div', { class: 'solo' }, btn('Auto sync does it all', () => UI.openPanel('auto'), 'primary')), heading('Do it by hand'), line(btn('Find the beats in my song', findBeats)),
       note('Or tap the flag button along with the music while it plays.'),

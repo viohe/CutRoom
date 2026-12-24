@@ -50,6 +50,11 @@ const ICONS = {
   unmark: 'M6 21V4h12l-3 4 3 4H6M14 16l5 5M19 16l-5 5', link: 'M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h18', slip: 'M4 6h16v12H4zM9 9l-3 3 3 3M15 9l3 3-3 3',
   learn: 'M12 4L2 9l10 5 10-5zM6 11.500V17c3 2.500 9 2.500 12 0v-5.500M22 9v6', check: 'M5 12.500l4.500 4.500L19 7.500', mail: 'M3 6h18v12H3zM3 7l9 7 9-7', out: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
   layout: 'M4 4h16v16H4zM4 10h16M10 10v10', share: 'M12 15V3M8 7l4-4 4 4M8 11H5v10h14V11h-3', open: 'M9 5H5v14h14v-4M13 5h6v6M19 5l-8 8', add: 'M4 4h16v16H4zM12 8v8M8 12h8',
+  shape: 'M3 3h9v9H3zM21 15.500a5.500 5.500 0 1 1-11 0 5.500 5.500 0 0 1 11 0z', camera: 'M3 7h11v10H3zM14 11l7-4v10l-7-4', eye: 'M2 12s4-6.500 10-6.500S22 12 22 12s-4 6.500-10 6.500S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', eyeoff: 'M4 4l16 16M9.500 5.900A10 10 0 0 1 12 5.500c6 0 10 6.500 10 6.500a17 17 0 0 1-3 3.600M6 7.500A17 17 0 0 0 2 12s4 6.500 10 6.500c1.500 0 2.800-.400 4-1',
+  solo: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4', unlock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.500-2', end: 'M18 5v14M5 5l10 7-10 7z',
+  alL: 'M4 3v18M8 6h12v4H8zM8 14h7v4H8z', alC: 'M12 3v18M5 6h14v4H5zM8 14h8v4H8z', alR: 'M20 3v18M4 6h12v4H4zM9 14h7v4H9z', alT: 'M3 4h18M6 8h4v12H6zM14 8h4v7h-4z', alM: 'M3 12h18M6 5h4v14H6zM14 8h4v8h-4z', alB: 'M3 20h18M6 4h4v12H6zM14 9h4v7h-4z',
+  graph: 'M4 20V4M4 20h16M5 17c6 0 5-10 14-11', mask: 'M4 4h16v16H4zM17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0z', swap: 'M4 8h13l-4-4M20 16H7l4 4', brush: 'M14 4l6 6-8 8-6-6zM6 12l-3 9 9-3', pick: 'M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6M9 12l2 2 4-4', view: 'M3 5h18v12H3zM8 21h8M12 17v4',
+  align: 'M12 3v18M5 6h14v4H5zM8 14h8v4H8z', down: 'M6 9l6 6 6-6', heart: 'M12 20s-7.500-4.600-7.500-10A4.300 4.300 0 0 1 12 7.300 4.300 4.300 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z', repost: 'M4 12V9a3 3 0 0 1 3-3h11M15 3l3 3-3 3M20 12v3a3 3 0 0 1-3 3H6M9 21l-3-3 3-3', bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4', save: 'M6 4h12v17l-6-4.500L6 21z', group: 'M12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM2 20a7 7 0 0 1 14 0M15 5.500a3 3 0 0 1 0 5M18 14a7 7 0 0 1 4 6', image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15.500 9.500h.01', star: 'M12 3.500l2.600 5.400 5.900.800-4.300 4.100 1 5.900L12 16.900l-5.200 2.800 1-5.900L3.500 9.700l5.900-.800z', gear: 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100', flag: 'M6 21V4h12l-3 4 3 4H6', block: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM5.700 5.700l12.600 12.600', trophy: 'M7 4h10v5a5 5 0 0 1-10 0zM7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3M12 14v4M8 21h8M9.500 18h5', compass: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM15.500 8.500l-2 5-5 2 2-5z', inbox: 'M4 5h16v11h-5l-3 3.500L9 16H4z',
   help: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 .900-1 1.700M12 17h.01'
 };
 function icon(name, filled) {
@@ -61,7 +66,7 @@ function icon(name, filled) {
 }
 
 /* ---------- easing ---------- */
-const EASES = { linear: [0, 0, 1, 1], easeIn: [0.55, 0, 1, 0.45], easeOut: [0, 0.55, 0.45, 1], easeInOut: [0.65, 0, 0.35, 1] };
+const EASES = { linear: [0, 0, 1, 1], easeIn: [0.55, 0, 1, 0.45], easeOut: [0, 0.55, 0.45, 1], easeInOut: [0.65, 0, 0.35, 1], over: [0.3, 1.3, 0.55, 1], snap: [0.9, 0, 0.1, 1], slowmo: [0.1, 0.75, 0.9, 0.25] };
 function bezierEase(x1, y1, x2, y2, x) {
   const f = (a, b, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
   let lo = 0, hi = 1, t = x;
@@ -71,7 +76,7 @@ function bezierEase(x1, y1, x2, y2, x) {
 function ease(e, x) {
   if (e === 'hold') return 0;
   if (!e || e === 'linear') return x;
-  const c = Array.isArray(e) ? e : EASES[e];
+  const c = Array.isArray(e) ? e : EASES[e] || EASES.easeInOut;
   return bezierEase(c[0], c[1], c[2], c[3], x);
 }
 
@@ -92,7 +97,7 @@ function newProject(name, aspect) {
 function makeClip(o) {
   return Object.assign({
     id: uid('c'), type: 'media', trackId: 'v1', assetId: null, start: 0, dur: 3, srcIn: 0, sp: [[0, 1]], reverse: false,
-    x: 0, y: 0, scale: 1, rot: 0, opacity: 1, fit: 'cover', flip: false, blend: 'normal', fx: [], kf: {}, trIn: null,
+    x: 0, y: 0, scale: 1, rot: 0, opacity: 1, ax: 0, ay: 0, sx: 1, sy: 1, skew: 0, rx: 0, ry: 0, z: 0, fit: 'cover', flip: false, blend: 'normal', fx: [], kf: {}, trIn: null,
     animIn: 'none', animOut: 'none', animDur: 0.5, vol: 1, fadeIn: 0, fadeOut: 0, muted: false, pan: 0, afx: [], duck: 0, text: null
   }, o);
 }
@@ -127,6 +132,8 @@ function integrate(c, a, b) {
 const srcOffset = (c, t) => (t >= 0 ? integrate(c, 0, t) : -integrate(c, t, 0));
 const srcLen = (c) => srcOffset(c, c.dur);
 const srcTime = (c, t) => (c.reverse ? c.srcIn + srcLen(c) - srcOffset(c, t) : c.srcIn + srcOffset(c, t));
+/* choppy, stop-motion movement: the clip only moves on `hold` times a second */
+const heldTime = (c, lt) => (c.hold ? Math.floor(lt * c.hold + 1e-4) / c.hold : lt);
 const hasSource = (c) => { const a = assetOf(c); return !!a && a.kind !== 'image'; };
 function sourceFits(c) {
   if (!hasSource(c)) return true;
@@ -163,6 +170,7 @@ function splitClip(c, at) {
   const local = at - c.start;
   if (local <= 0.05 || local >= c.dur - 0.05) return null;
   const right = trimmedStart(c, local);
+  c.root = right.root = c.root || c.id; // both halves can still lead the layers that follow this one
   right.id = uid('c'); right.trIn = null; right.animIn = 'none'; right.fadeIn = 0;
   right.fx = right.fx.map((f) => ({ ...f }));
   const left = trimmedEnd(c, local);
@@ -173,27 +181,53 @@ function splitClip(c, at) {
 }
 
 /* ---------- keyframes ---------- */
-function baseVal(c, path) {
-  if (path.startsWith('fx.')) { const [, id, p] = path.split('.'); const f = c.fx.find((x) => x.id === id); return f ? f.p[p] : 0; }
-  return c[path];
+/* A path names any number that can be animated: 'scale', 'fx.<id>.amount', 'mask.<id>.feather',
+   'shape.w', 'text.size'. This finds the object it lives in. */
+function propSlot(c, path) {
+  const p = path.split('.');
+  if (p[0] === 'fx') { const f = c.fx.find((x) => x.id === p[1]); return f ? [f.p, p[2]] : null; }
+  if (p[0] === 'mask') { const m = (c.masks || []).find((x) => x.id === p[1]); return m ? [m, p[2]] : null; }
+  if (p.length === 2) return c[p[0]] ? [c[p[0]], p[1]] : null;
+  return [c, path];
 }
-function setBase(c, path, v) {
-  if (path.startsWith('fx.')) { const [, id, p] = path.split('.'); const f = c.fx.find((x) => x.id === id); if (f) f.p[p] = v; } else c[path] = v;
-}
+function baseVal(c, path) { const s = propSlot(c, path), v = s && s[0][s[1]]; return v === undefined || v === null ? 0 : v; }
+function setBase(c, path, v) { const s = propSlot(c, path); if (s) s[0][s[1]] = v; }
+/* numbers, and outlines (lists of numbers) with the same count of points, move smoothly into each other */
+const mixVal = (a, b, k) => (Array.isArray(a) ? (Array.isArray(b) && a.length === b.length ? a.map((x, i) => lerp(x, b[i], k)) : k < 1 ? a : b) : lerp(a, b, k));
 function valAt(c, path, t) {
   const k = c.kf[path];
   if (!k || !k.length) return baseVal(c, path);
   if (t <= k[0].t) return k[0].v;
   for (let i = 1; i < k.length; i++) if (t < k[i].t) {
     const a = k[i - 1], b = k[i];
-    return lerp(a.v, b.v, ease(a.e, (t - a.t) / (b.t - a.t)));
+    return mixVal(a.v, b.v, ease(a.e, (t - a.t) / (b.t - a.t)));
   }
   return k[k.length - 1].v;
+}
+/* ---------- movement that repeats or wobbles by itself ---------- */
+const hash1 = (n) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
+function noise1(x, seed) { const i = Math.floor(x), f = x - i, u = f * f * f * (f * (f * 6 - 15) + 10); return lerp(hash1(i + seed), hash1(i + 1 + seed), u) * 2 - 1; }
+const LOOPS = { cycle: 'Repeat', pingpong: 'Back and forth', offset: 'Keep going' };
+/* the value as it is drawn: keyframes, then what "Loop" and "Wiggle" add on top */
+function liveAt(c, path, t) {
+  const k = c.kf[path], how = c.loop && c.loop[path], w = c.wig && c.wig[path];
+  let v;
+  if (how && k && k.length > 1 && t > k[k.length - 1].t) {
+    const a = k[0].t, T = Math.max(0.01, k[k.length - 1].t - a), n = Math.floor((t - a) / T), f = t - a - n * T;
+    v = valAt(c, path, how === 'pingpong' && n % 2 ? a + T - f : a + f);
+    if (how === 'offset' && typeof v === 'number') v += n * (k[k.length - 1].v - k[0].v);
+  } else v = valAt(c, path, t);
+  if (w && w.a && typeof v === 'number') {
+    let seed = w.s || 0; for (const ch of path) seed += ch.charCodeAt(0) * 3.7;
+    v += w.a * (noise1((t + 100) * w.f, seed) * 0.8 + noise1((t + 100) * w.f * 2.3, seed + 57) * 0.35);
+  }
+  return v;
 }
 const kfNear = (c, path, t) => (c.kf[path] || []).findIndex((f) => Math.abs(f.t - t) < 0.04);
 function upsertKf(c, path, t, v) {
   const list = c.kf[path] || (c.kf[path] = []);
   const i = kfNear(c, path, t);
+  if (Array.isArray(v)) v = v.slice();
   if (i >= 0) list[i].v = v; else { list.push({ t, v, e: 'easeInOut' }); list.sort((a, b) => a.t - b.t); }
 }
 function setVal(c, path, t, v) {
@@ -212,8 +246,10 @@ function toggleKf(c, path, t) {
 function visualStack(t) {
   const out = [];
   const tracks = P.tracks.filter((x) => x.kind === 'video' && !x.hidden).reverse();
+  const solo = P.clips.some((c) => c.solo && isVisual(c)), mattes = new Set(P.clips.filter((c) => c.matte && !c.hidden).map((c) => c.matte.id));
+  const shown = (c) => !c.hidden && !mattes.has(c.id) && (!solo || c.solo || c.type === 'camera');
   for (const tr of tracks) {
-    const clips = clipsOn(tr.id);
+    const clips = clipsOn(tr.id).filter(shown);
     let done = false;
     for (let i = 0; i < clips.length && !done; i++) {
       const b = clips[i];

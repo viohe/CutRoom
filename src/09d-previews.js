@@ -60,20 +60,27 @@ const PV = {
       const zoom = (d) => ({ scale: [{ t: 0, v: 1 + T.power * 0.35, e: 'easeOut' }, { t: d, v: 1, e: 'linear' }] });
       clips = [clip('pa', { dur: 0.8, fx: dress, kf: zoom(0.8) }), clip('pb', { start: 0.8, dur: 0.8, fx: dress, kf: zoom(0.8), trIn: { type: tr[0], d: Math.max(0.35, tr[1]) } })];
     }
-    if (spec.fx) clips[0].fx = [fx(spec.fx, spec.fx === 'adjust' ? { saturation: 0.5, contrast: 0.3 } : spec.fx === 'mono' ? { contrast: 0.4 } : {})];
-    if (spec.anim) Object.assign(clips[0], spec.out ? { animOut: spec.anim, animDur: 0.9 } : { animIn: spec.anim, animDur: 0.9 });
+    if (spec.stack) { const s = Presets.list.find((x) => x.id === spec.stack); if (s) { if (s.fx.every((f) => FX[f.type] && (FX[f.type].alpha || FX[f.type].cat === 'Layer styles'))) clips = [clip('pa', { opacity: 0.55 }), makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text: Object.assign(textPreset('impact', 'Aa'), { size: 46, stroke: 0, shadow: 0, upper: false }), fx: clone(s.fx) })]; else { clips[0].fx = clone(s.fx); clips[0].kf = clone(s.kf || {}); } } }
+    /* layer styles work on an outline, so they are shown on letters */
+    else if (spec.fx && (FX[spec.fx].alpha || FX[spec.fx].cat === 'Layer styles')) { const T2 = textPreset('impact', 'Aa'); Object.assign(T2, { size: 46, stroke: 0, shadow: 0, color: '#ff7a3d', upper: false }); clips = [clip('pa', { opacity: 0.55 }), makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text: T2, fx: [fx(spec.fx, {})] })]; }
+    else if (spec.fx === 'echo') clips = [clip('pa', { opacity: 0.4 }), makeClip({ id: 'ps', type: 'shape', trackId: 'v2', start: 0, dur: 1.6, shape: { ...SHAPE_DEFAULT, kind: 'ellipse', w: 26, h: 26 }, fx: [fx('echo', {})], kf: { x: [{ t: 0, v: -0.35, e: 'easeInOut' }, { t: 0.8, v: 0.35, e: 'easeInOut' }, { t: 1.6, v: -0.35, e: 'linear' }] } })];
+    else if (spec.fx === 'cornerpin') clips[0].fx = [fx('cornerpin', { x0: 0.12, y0: 0.18, x1: 0.9, y1: 0.05, x2: 0.82, y2: 0.92, x3: 0.05, y3: 0.76 })];
+    else if (spec.fx) clips[0].fx = [fx(spec.fx, spec.fx === 'adjust' ? { saturation: 0.5, contrast: 0.3 } : spec.fx === 'mono' ? { contrast: 0.4 } : spec.fx === 'chmix' ? { rr: 0.2, rg: 0.9, gr: 0.6, gg: 0.3, bb: 1.1 } : {})];
+    if (spec.shape) { clips = [clip('pa', { opacity: 0.35 }), makeClip({ id: 'ps', type: 'shape', trackId: 'v2', start: 0, dur: 1.6, scale: 1.25, shape: { ...SHAPE_DEFAULT, ...spec.shape }, ...(spec.anim ? { animIn: spec.anim, animDur: 0.8 } : { animIn: 'pop', animDur: 0.5 }) })]; if (spec.shape.kind === 'full') clips = [clips[1]]; }
+    else if (spec.loop) Object.assign(clips[0], { animLoop: spec.loop, scale: 0.8 });
+    else if (spec.anim) Object.assign(clips[0], spec.out ? { animOut: spec.anim, animDur: 0.9 } : { animIn: spec.anim, animDur: 0.9 });
     if (spec.trans) clips = [clip('pa', { dur: 0.8 }), clip('pb', { start: 0.8, dur: 0.8, trIn: { type: spec.trans, d: 0.8 } })];
     try {
       P = { id: 'preview', aspect: '4:5', fps: 30, ripple: true, tracks: [{ id: 'v2', kind: 'video' }, { id: 'v1', kind: 'video', main: true }], markers: [{ t: 0.1 }, { t: 0.8 }], clips,
         assets: { pa: { id: 'pa', kind: 'image', width: 264, height: 330 }, pb: { id: 'pb', kind: 'image', width: 264, height: 330 } } };
       if (spec.text) {
         const text = textPreset(spec.text, 'Aa Bb'); text.size = 25; text.y = 0;
-        P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.textAnim || 'none', animDur: 0.9 }));
+        P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.out ? 'none' : spec.textAnim || 'none', animOut: spec.out ? spec.textAnim || 'none' : 'none', animLoop: spec.textLoop || 'none', animDur: 0.9 }));
       }
       if (T && T.title) { const text = Object.assign(textPreset(T.title[0], T.title[1]), T.title[3]); text.size = Math.min(text.size, 12); text.y = 0; P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: T.title[2], animDur: 0.6 })); }
-      if (spec.textAnim && !spec.text) {
+      if ((spec.textAnim || spec.textLoop) && !spec.text) {
         const text = textPreset('impact', 'Hello'); text.size = 25; text.y = 0;
-        P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.textAnim, animDur: 0.9 }));
+        P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.out ? 'none' : spec.textAnim || 'none', animOut: spec.out ? spec.textAnim : 'none', animLoop: spec.textLoop || 'none', animDur: 0.9 }));
       }
       this.r.render(t, (c) => ({ key: 'pv:' + c.assetId + ':' + this.sampleKey, el: c.assetId === 'pb' ? this.b : this.a, dynamic: false, w: 264, h: 330 }));
     } finally { P = real; }

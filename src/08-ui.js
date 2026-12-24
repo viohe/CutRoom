@@ -39,6 +39,7 @@ async function importFiles(files, role) {
   if (!files.length) return;
   await Home.pending; Home.pending = null;
   const before = snapshot(), wasEmpty = !P.clips.length;
+  if (role === 'swap') files = files.slice(0, 1);
   let added = 0, relinked = 0, firstVisual = null;
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -52,6 +53,7 @@ async function importFiles(files, role) {
       if (lost) { await loadRuntime(lost, f); await keepMedia(lost, f); relinked++; continue; }
       const meta = await addAsset(f, base, kind);
       if (role === 'library' || role === 'library-audio') { /* only added to the project */ }
+      else if (role === 'swap') swapFootage(clipById(UI.swap), meta)
       else if (kind === 'audio') addAudioClip(meta);
       else if (role === 'overlay') addOverlayClip(meta);
       else addMainClip(meta);
@@ -70,6 +72,14 @@ async function importFiles(files, role) {
   if (UI.after) { const then = UI.after; UI.after = null; setTimeout(then, 60); }
 }
 
+/* new footage in an old clip: its place, length, effects and keyframes stay */
+function swapFootage(c, meta) {
+  if (!c) return;
+  c.assetId = meta.id; c.marks = undefined; c.srcIn = 0;
+  if (meta.kind === 'image') { c.sp = [[0, 1]]; delete c.spEdit; c.reverse = false; return; }
+  const need = srcLen(c); if (need > meta.duration - 0.02) { const k = (meta.duration - 0.02) / need; if (k > 0.25) c.sp = c.sp.map(([t, s]) => [t, s * k]); else { c.sp = [[0, 1]]; c.dur = Math.max(0.1, meta.duration - 0.02); } delete c.spEdit; packMain(); }
+}
+
 /* ---------- interface ---------- */
 const TRACK_BASE = ['v1', 'v2', 'v3', 'a1', 'a2'];
 const UI = {
@@ -77,12 +87,13 @@ const UI = {
 
   init() {
     const set = (id, name, filled) => $(id).replaceChildren(icon(name, filled));
-    set('btnUndo', 'undo'); set('btnRedo', 'redo'); set('btnStart', 'start'); set('btnMarker', 'marker'); set('btnZoomOut', 'minus'); set('btnZoomIn', 'plus');
+    set('btnUndo', 'undo'); set('btnRedo', 'redo'); set('btnStart', 'start'); set('btnPrev', 'left'); set('btnNext', 'right'); set('btnMarker', 'marker'); set('btnZoomOut', 'minus'); set('btnZoomIn', 'plus');
     this.playState();
     $('btnUndo').onclick = undo;
     $('btnRedo').onclick = redo;
     $('btnPlay').onclick = () => Player.toggle();
-    $('btnStart').onclick = () => Player.seek(0);
+    $('btnStart').onclick = () => Player.seek(0); $('btnPrev').onclick = () => View.step(-1); $('btnNext').onclick = () => View.step(1);
+    $('tc').onclick = () => { if (this.gesture) return; Player.pause(); let to = Player.t; Pad.open({ label: 'Go to', value: Player.t, min: 0, max: Math.max(0.1, projectDuration()), step: 1 / P.fps, unit: 's', def: 0, apply: (v) => { to = v; }, done: () => Player.seek(to) }); };
     $('btnMarker').onclick = () => Marks.toggle();
     $('btnZoomIn').onclick = () => this.zoom(this.pps * 1.6);
     $('btnZoomOut').onclick = () => this.zoom(this.pps / 1.6);
@@ -102,17 +113,19 @@ const UI = {
     $('btnEmptyAdd').onclick = () => this.pick('fileMedia', 'main');
     for (const id of ['fileMedia', 'fileAudio']) $(id).onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; importFiles(files, this.role); };
     $('fileLut').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importLut(f); };
-    this.bindTimeline(); this.bindPreview();
+    Over.init(); this.bindTimeline(); this.bindPreview();
     new ResizeObserver(() => { if (P && !this.gesture) { this.refreshTimeline(); this.follow(); } }).observe($('timeline'));
   },
   pick(input, role) { this.role = role; $(input).click(); },
 
   select(id) {
     if (this.sel === id) return;
+    const lk = id && clipById(id); if (lk && lk.lock) return this.toast('That layer is locked. Unlock it in Layers.');
     this.sel = id; this.closePanel(); this.refreshTimeline(); this.toolbar(); Player.dirty = true;
   },
   refresh() {
     if (this.sel && !clipById(this.sel)) this.sel = null;
+    if (this.many) for (const id of this.many) if (!clipById(id)) this.many.delete(id);
     if (Player.aspect !== P.aspect) { Player.aspect = P.aspect; Player.resize(); }
     Player.t = clamp(Player.t, 0, projectDuration());
     $('btnProject').textContent = P.name;
@@ -122,12 +135,9 @@ const UI = {
     $('emptyHint').hidden = P.clips.length > 0;
     $('btnRecent').hidden = !Projects.others;
     this.refreshTimeline(); this.follow(); this.toolbar(); this.renderPanel(); this.updateTime();
-    for (const id of Player.r.texts.keys()) if (!clipById(id)) {
-      Player.r.texts.delete(id);
-      const t = Player.r.texs.get('text:' + id);
-      if (t) { Player.r.gl.deleteTexture(t.tex); Player.r.texs.delete('text:' + id); }
-    }
-    Player.dirty = true;
+    for (const id of new Set([...Player.r.texts.keys(), ...[...Player.r.sheets.keys()].map((k) => k.split(':')[1])])) if (!clipById(id)) Player.r.forget(id);
+    Fonts.need(Fonts.used());
+    Player.dirty = true; Over.draw();
   },
 
   /* shown whenever something is not being kept */
@@ -170,8 +180,8 @@ const UI = {
   },
   clipEl(c, tr) {
     const a = assetOf(c), rt = a && MEDIA.get(a.id), H = tr.main ? 52 : tr.kind === 'video' ? 42 : 36, w = Math.max(3, c.dur * this.pps - 1);
-    const kind = c.type === 'text' ? 'text' : c.type === 'adjust' ? 'adjust' : tr.kind === 'audio' ? 'audio' : tr.main ? 'main' : 'overlay';
-    const el = h('div', { class: `clip ${kind}${c.id === this.sel ? ' sel' : ''}`, 'data-id': c.id });
+    const kind = ['text', 'adjust', 'shape', 'null', 'camera'].includes(c.type) ? c.type : tr.kind === 'audio' ? 'audio' : tr.main ? 'main' : 'overlay';
+    const el = h('div', { class: `clip ${kind}${c.id === this.sel ? ' sel' : ''}${this.many && this.many.has(c.id) ? ' many' : ''}${c.hidden ? ' off' : ''}`, 'data-id': c.id, style: c.label ? `box-shadow:inset 0 3px 0 ${c.label}` : '' });
     if (rt && a.kind !== 'audio' && tr.kind === 'video' && rt.thumbs.length) {
       el.classList.add('hasthumbs');
       const tw = Math.max(24, (H * a.width) / a.height), n = Math.min(60, Math.ceil(w / tw)), strip = h('div', { class: 'thumbs' });
@@ -197,11 +207,15 @@ const UI = {
     if (c.reverse) badges.push('rev');
     if (c.fx.length || c.afx.length) badges.push('fx');
     if (c.muted) badges.push('muted');
-    const name = c.type === 'text' ? c.text.str.replace(/\n/g, ' ') : c.type === 'adjust' ? 'Adjustment layer' : a ? (rt ? a.name : 'Missing: ' + a.name) : '';
+    if (c.lock) badges.push('locked');
+    if (c.masks && c.masks.length) badges.push('mask');
+    if (c.matte) badges.push('inside');
+    const name = a && !rt ? 'Missing: ' + a.name : layerName(c);
     el.append(h('div', { class: 'cl' }, (badges.length ? badges.join(' ') + '  ' : '') + name));
     for (const t of new Set(Object.values(c.kf).flat().map((f) => Math.round(f.t * 100) / 100))) if (t >= 0 && t <= c.dur + 0.01) el.append(h('div', { class: 'kfm', style: `left:${clamp(t * this.pps, 4, w - 4)}px` }));
     el.addEventListener('click', () => {
       if (performance.now() - this.noClick < 400) return;
+      if (this.many) { if (this.many.has(c.id)) this.many.delete(c.id); else this.many.add(c.id); return this.refresh(); }
       if (this.sel === c.id && c.type === 'text') this.openPanel('text'); else this.select(c.id);
     });
     el.addEventListener('pointerdown', (e) => this.watchLongPress(e, c.id));
@@ -258,7 +272,7 @@ const UI = {
     this.drawRuler();
   },
   updateTime() {
-    const now = fmtTime(Player.t), total = ' / ' + fmtTime(projectDuration()), tc = $('tc');
+    const now = fmtTime(Player.t), total = fmtTime(projectDuration()), tc = $('tc');
     this.flagState();
     if (tc.textContent !== now + total) tc.replaceChildren(now, h('span', null, total));
     if (this.sliding) return;
@@ -347,6 +361,9 @@ const UI = {
   startMove(id, x0, y0, pid) {
     const c = clipById(id), el = this.els.get(id), tl = $('timeline');
     if (!c || !el) return;
+    if (c.lock) return this.toast('That layer is locked. Unlock it in Layers.');
+    if (this.many && !this.many.has(id)) this.many.add(id);
+    const with_ = this.many ? [...this.many].filter((q) => q !== id && this.els.get(q)).map((q) => this.els.get(q)) : [];
     Player.pause();
     this.gesture = 'move';
     el.classList.add('drag');
@@ -362,7 +379,8 @@ const UI = {
       const to = free ? Marks.snapStart(c, c.start + dx / this.pps, 10 / this.pps) : null;
       if (to !== null) { dx = (to - c.start) * this.pps; if (snapped !== to && navigator.vibrate) navigator.vibrate(8); }
       snapped = to;
-      el.style.transform = `translate(${dx}px, ${y - y0}px)`;
+      el.style.transform = `translate(${dx}px, ${this.many ? 0 : y - y0}px)`;
+      for (const w of with_) w.style.transform = `translateX(${dx}px)`;
     };
     const auto = () => { const r = tl.getBoundingClientRect(), v = x < r.left + 34 ? -8 : x > r.right - 34 ? 8 : 0; if (v) { tl.scrollLeft += v; paint(); } raf = requestAnimationFrame(auto); };
     raf = requestAnimationFrame(auto);
@@ -371,10 +389,21 @@ const UI = {
       this.noClick = performance.now();
       const dt = (x - x0 + tl.scrollLeft - s0) / this.pps, moved = Math.hypot(x - x0, y - y0) > 6 || Math.abs(tl.scrollLeft - s0) > 6;
       this.gesture = null;
-      el.classList.remove('drag'); el.style.transform = '';
+      el.classList.remove('drag'); el.style.transform = ''; for (const w of with_) w.style.transform = '';
+      if (this.many) { if (moved && ev.type === 'pointerup') this.dropMany(dt); else this.refresh(); return; }
       this.sel = c.id;
       if (moved && ev.type === 'pointerup') this.dropClip(c, dt, y, rows); else this.refresh();
     });
+  },
+  dropMany(dt) {
+    const list = [...this.many].map(clipById).filter((c) => c && !c.lock), stuck = list.filter((c) => trackOf(c).main && P.ripple), free = list.filter((c) => !stuck.includes(c));
+    if (!free.length) { this.refresh(); return this.toast('Clips on the magnetic main track move one at a time'); }
+    edit(() => {
+      const d = Math.max(dt, -Math.min(...free.map((c) => c.start))), pts = this.snapPoints(null).filter((t) => !free.some((c) => Math.abs(c.start - t) < 1e-3 || Math.abs(clipEnd(c) - t) < 1e-3)), a = Math.min(...free.map((c) => c.start)) + d, by = d + this.snapVal(a, pts) - a;
+      for (const c of free) c.start = Math.max(0, c.start + by);
+      for (const c of free) resolveOverlap(c);
+    });
+    if (stuck.length) this.toast('Clips on the magnetic main track stayed where they were');
   },
   dropClip(c, dt, y, rows) {
     edit(() => {
@@ -434,16 +463,25 @@ const UI = {
   },
   bindPreview() {
     const cv = $('view'), pts = new Map();
-    let g = null, tap = null;
+    let g = null, tap = null, z = null;
     const mid = (p) => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
-    const target = () => { const c = clipById(this.sel); return c && isVisual(c) && c.type !== 'adjust' && Player.t >= c.start - 0.001 && Player.t < clipEnd(c) + 0.001 ? c : null; };
+    const target = () => (Player.playing ? null : Over.sel());
+    const gap = (p) => (p.length > 1 ? Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]) : 0);
     const rebase = () => {
-      const c = target(), p = [...pts.values()];
-      if (!c || !p.length) { g = null; return; }
-      const lt = clamp(Player.t - c.start, 0, c.dur), two = p.length > 1;
-      g = { c, lt, m: mid(p), d: two ? Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]) : 0, a: two ? Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]) : 0, x: valAt(c, 'x', lt), y: valAt(c, 'y', lt), s: valAt(c, 'scale', lt), r: valAt(c, 'rot', lt), pushed: !!(g && g.pushed) };
+      const c = target(), p = [...pts.values()], two = p.length > 1;
+      g = null; z = null;
+      if (!p.length) return;
+      /* with nothing selected, two fingers look closer at the picture */
+      if (!c) { if (two || Over.zoom.k > 1) z = { m: mid(p), d: gap(p), ...Over.zoom, two }; return; }
+      const lt = clamp(Player.t - c.start, 0, c.dur);
+      g = { c, lt, m: mid(p), d: gap(p), a: two ? Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]) : 0, x: valAt(c, 'x', lt), y: valAt(c, 'y', lt), s: valAt(c, 'scale', lt), r: valAt(c, 'rot', lt), pushed: !!(g && g.pushed) };
+      /* a layer that follows another moves in its leader's directions, so the finger's movement is turned to match */
+      const M = c.parent && Space.part(c.parent, Player.t) ? M4.inv(M4.mul(Space.world(Space.part(c.parent, Player.t), Player.t), c.pin || M4.I)) : null;
+      g.by = M ? (dx, dy) => { const [W, H] = Space.frame(), X = dx * W, Y = dy * H; return [(M[0] * X + M[1] * Y) / W, (M[4] * X + M[5] * Y) / H]; } : (dx, dy) => [dx, dy];
     };
     cv.addEventListener('pointerdown', (e) => {
+      if (Over.hot !== null) return;
+      if (!pts.size && Over.down(e)) return;
       try { cv.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
       pts.set(e.pointerId, [e.clientX, e.clientY]);
       if (pts.size === 1) tap = { x: e.clientX, y: e.clientY, moved: false }; else if (tap) tap.moved = true;
@@ -453,26 +491,49 @@ const UI = {
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, [e.clientX, e.clientY]);
       if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 7) tap.moved = true;
+      const p = [...pts.values()], m = mid(p);
+      if (z && tap && tap.moved) {
+        const k = z.two && z.d ? clamp((z.k * gap(p)) / z.d, 1, 8) : z.k, r = $('stage').getBoundingClientRect(), cx = z.m[0] - r.left - r.width / 2, cy = z.m[1] - r.top - r.height / 2;
+        return Over.setZoom(k, (m[0] - z.m[0]) + cx - ((cx - z.x) * k) / z.k, (m[1] - z.m[1]) + cy - ((cy - z.y) * k) / z.k);
+      }
       if (!g || !tap || !tap.moved) return;
       Player.pause();
       liveStart(); g.pushed = true; this.gesture = 'preview';
-      const p = [...pts.values()], m = mid(p), r = cv.getBoundingClientRect(), k = Math.min(r.width / cv.width, r.height / cv.height);
-      setVal(g.c, 'x', g.lt, g.x + (m[0] - g.m[0]) / (cv.width * k));
-      setVal(g.c, 'y', g.lt, g.y + (m[1] - g.m[1]) / (cv.height * k));
+      const f = Over.frame(), [dx, dy] = g.by((m[0] - g.m[0]) / f.w, (m[1] - g.m[1]) / f.h);
+      let x = g.x + dx, y = g.y + dy;
+      /* the middle of the frame holds on gently */
+      const sx = Math.abs(x) * f.w < 7, sy = Math.abs(y) * f.h < 7, was = Over.snap || {};
+      if (sx) x = 0; if (sy) y = 0;
+      if (((sx && !was.x) || (sy && !was.y)) && navigator.vibrate) navigator.vibrate(6);
+      Over.snap = sx || sy ? { x: sx, y: sy } : null;
+      setVal(g.c, 'x', g.lt, x); setVal(g.c, 'y', g.lt, y);
       if (p.length > 1 && g.d) {
-        setVal(g.c, 'scale', g.lt, clamp((g.s * Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1])) / g.d, 0.05, 8));
-        setVal(g.c, 'rot', g.lt, g.r + ((Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]) - g.a) * 180) / Math.PI);
+        setVal(g.c, 'scale', g.lt, clamp((g.s * gap(p)) / g.d, 0.02, 12));
+        let r = g.r + ((Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]) - g.a) * 180) / Math.PI; if (Math.abs(r) < 2.5) r = 0; setVal(g.c, 'rot', g.lt, r);
       }
       Player.dirty = true;
     });
     const end = (e) => {
       if (!pts.delete(e.pointerId)) return;
       if (pts.size) return rebase();
-      if (tap && !tap.moved && e.type === 'pointerup') Player.toggle();
+      Over.snap = null;
+      if (tap && !tap.moved && e.type === 'pointerup') this.tapPreview(e);
       if (g && g.pushed) { this.gesture = null; liveEnd(); saveSoon(); this.refresh(); }
-      g = null; tap = null;
+      g = null; tap = null; z = null;
     };
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  },
+  /* a tap on a title, shape or overlay picks it; anywhere else plays or pauses */
+  tapPreview(e) {
+    if (!Player.playing && !this.panel) {
+      const p = Over.spotAt(e), order = P.tracks.map((x) => x.id), sel = clipById(this.sel);
+      const hit = P.clips.filter((c) => isVisual(c) && !trackOf(c).main && ['media', 'text', 'shape'].includes(c.type) && !c.lock && !c.hidden && Player.t >= c.start && Player.t < clipEnd(c)).sort((a, b) => order.indexOf(a.trackId) - order.indexOf(b.trackId)).find((c) => {
+        const M = M3.inv(Over.place(c)), b = Space.box(c, Over.lt(c)); if (!M) return false;
+        const [u, v] = M3.at(M, p[0], p[1]); return u >= b[0] && u <= b[2] && v >= b[1] && v <= b[3] && !(b[0] <= 0 && b[2] >= 1 && valAt(c, 'scale', Over.lt(c)) > 0.98 && c.type === 'media');
+      });
+      if (hit && hit !== sel) return this.select(hit.id);
+    }
+    Player.toggle();
   },
 
   /* ----- actions ----- */
@@ -494,11 +555,11 @@ const UI = {
     if (!c) return this.toast('Move the white line over a clip, then split');
     edit(() => splitClip(c, t));
   },
-  remove(c) { this.sel = null; this.closePanel(); edit(() => { P.clips = P.clips.filter((x) => x !== c); packMain(); }); },
+  remove(c) { if (c.lock) return this.toast('That layer is locked. Unlock it in Layers.'); this.sel = null; this.closePanel(); edit(() => { this.letGo(c); P.clips = P.clips.filter((x) => x !== c); packMain(); }); },
   duplicate(c) {
     edit(() => {
       const n = clone(c);
-      n.id = uid('c'); n.trIn = null;
+      n.id = uid('c'); n.trIn = null; delete n.root;
       if (trackOf(c).main && P.ripple) n.start = clipEnd(c) - 0.0001;
       else { n.start = clipEnd(c); if (overlaps(c.trackId, n.start, n.dur)) n.trackId = freeTrack(trackOf(c).kind, n.start, n.dur); }
       P.clips.push(n); packMain(); this.sel = n.id;
@@ -564,62 +625,82 @@ const UI = {
   toolbar() {
     const c = clipById(this.sel), nav = $('toolbar');
     const item = (ic, label, fn, cls) => h('button', { onclick: fn, class: cls }, icon(ic), label);
-    const panel = (ic, label, name) => item(ic, label, () => this.openPanel(name));
+    const panel = (ic, label, name, cls) => item(ic, label, () => this.openPanel(name), cls);
     let items;
-    if (!c) {
+    if (this.many) {
+      const n = this.many.size, list = () => [...this.many].map(clipById).filter(Boolean), need = (fn) => () => (this.many.size ? fn() : this.toast('Tap the clips you want first'));
+      items = [item('check', n ? `Done (${n})` : 'Done', () => this.pickMany(false), 'back'), item('pick', 'All', () => { this.many = new Set(P.clips.map((x) => x.id)); this.refresh(); }), item('right', 'After line', () => { this.many = new Set(P.clips.filter((x) => x.start >= Player.t - 0.02).map((x) => x.id)); this.refresh(); }),
+        item('layers', 'Group', need(() => Layers.group())), item('align', 'Align', need(() => this.openPanel('align'))), Layers.held ? item('brush', 'Paste look', need(() => Layers.pasteSheet(list()))) : null,
+        item('eyeoff', 'Hide', need(() => edit(() => { const on = list().some((x) => !x.hidden); for (const x of list()) { if (isSound(x)) x.muted = on; else if (on) x.hidden = true; else delete x.hidden; } }))),
+        item('copy', 'Copy', need(() => this.copyMany())), item('trash', 'Delete', need(() => { const ids = this.many; this.many = null; edit(() => { for (const x of P.clips.filter((q) => ids.has(q.id))) this.letGo(x); P.clips = P.clips.filter((x) => !ids.has(x.id)); packMain(); }); }), 'danger')].filter(Boolean);
+    } else if (!c) {
       items = [
-        panel('media', 'Add', 'add'), item('wand', 'Auto sync', () => this.openPanel('auto'), 'auto'), panel('music', 'Music', 'music'), panel('sfx', 'Sounds', 'sfx'),
-        item('text', 'Text', () => this.addText()), item('pip', 'Overlay', () => this.pick('fileMedia', 'overlay')),
-        item('fx', 'Effects', () => this.addAdjust('fx')), item('color', 'Color', () => this.addAdjust('color')),
-        panel('marker', 'Markers', 'marks'), panel('beat', 'Beats', 'beats'), panel('mic', 'Voice', 'voice'),
-        item('split', 'Split', () => this.split())
+        panel('media', 'Add', 'add'), panel('wand', 'Auto sync', 'auto', 'auto'), panel('music', 'Music', 'music'), panel('sfx', 'Sounds', 'sfx'),
+        item('text', 'Text', () => this.addText()), panel('shape', 'Shapes', 'shapes'), item('pip', 'Overlay', () => this.pick('fileMedia', 'overlay')),
+        item('fx', 'Effects', () => this.addAdjust('fx')), item('color', 'Color', () => this.addAdjust('color')), item('camera', 'Camera', () => Layers.addCamera()),
+        panel('layers', 'Layers', 'layers'), panel('marker', 'Markers', 'marks'), panel('beat', 'Beats', 'beats'), panel('mic', 'Voice', 'voice'),
+        item('split', 'Split', () => this.split()), item('pick', 'Select', () => this.pickMany(true)), panel('view', 'View', 'view')
       ];
     } else {
       const a = assetOf(c), audio = trackOf(c).kind === 'audio', video = a && a.kind === 'video';
-      items = [item('back', 'Back', () => this.select(null), 'back'), item('split', 'Split', () => this.split()), panel('marker', 'Markers', 'marks'), panel('timing', 'Timing', 'timing')];
-      if (c.type === 'text') items.push(panel('text', 'Edit text', 'text'), panel('anim', 'Animate', 'animate'), panel('move', 'Motion', 'transform'), panel('fx', 'Effects', 'fx'));
-      else if (c.type === 'adjust') items.push(panel('fx', 'Effects', 'fx'), panel('color', 'Color', 'color'), panel('move', 'Strength', 'transform'));
-      else if (audio) items.push(panel('volume', 'Volume', 'volume'), panel('audio', 'Audio FX', 'afx'), panel('speed', 'Speed', 'speed'), panel('beat', 'Beats', 'beats'));
+      const del = item('trash', 'Delete', () => this.remove(c), 'danger'), copy = item('copy', 'Copy', () => this.duplicate(c)), split = item('split', 'Split', () => this.split());
+      const move = panel('move', 'Motion', 'transform'), graph = panel('graph', 'Graph', 'graph'), layer = panel('layers', 'Layer', 'layer'), align = panel('align', 'Align', 'align'), mask = panel('mask', 'Masks', 'masks');
+      const look = [item('brush', 'Copy look', () => Layers.take(c)), Layers.held && Layers.held.c.id !== c.id ? item('brush', 'Paste look', () => Layers.pasteSheet([c])) : null];
+      const time = [panel('marker', 'Markers', 'marks'), panel('timing', 'Timing', 'timing')];
+      items = [item('back', 'Back', () => this.select(null), 'back'), split, del];
+      if (c.type === 'text') items.push(panel('text', 'Edit text', 'text'), panel('anim', 'Animate', 'animate'), move, panel('fx', 'Effects', 'fx'), panel('color', 'Color', 'color'), mask, graph, layer, align, ...time, ...look, copy);
+      else if (c.type === 'shape') items.push(panel('shape', 'Shape', 'shape'), panel('anim', 'Animate', 'animate'), move, panel('fx', 'Effects', 'fx'), panel('color', 'Color', 'color'), mask, graph, layer, align, ...time, ...look, copy);
+      else if (c.type === 'adjust') items.push(panel('fx', 'Effects', 'fx'), panel('color', 'Color', 'color'), panel('move', 'Strength', 'transform'), graph, layer, ...time, ...look, copy);
+      else if (c.type === 'null' || c.type === 'camera') items.push(move, graph, layer, ...time, copy);
+      else if (audio) items.push(panel('volume', 'Volume', 'volume'), panel('audio', 'Audio FX', 'afx'), panel('speed', 'Speed', 'speed'), panel('beat', 'Beats', 'beats'), graph, ...time, item('swap', 'Replace', () => Layers.replace(c)), ...look, copy);
       else {
-        items.push(panel('fx', 'Effects', 'fx'), panel('color', 'Color', 'color'));
-        if (video) items.push(panel('speed', 'Speed', 'speed'));
-        items.push(panel('move', 'Motion', 'transform'), panel('anim', 'Animate', 'animate'), panel('trans', 'Transition', 'trans'));
-        if (video) {
-          items.push(panel('volume', 'Volume', 'volume'));
-          if (a.hasAudio) items.push(panel('audio', 'Audio FX', 'afx'));
-          items.push(item('reverse', c.reverse ? 'Forward' : 'Reverse', () => edit(() => { c.reverse = !c.reverse; })), item('freeze', 'Freeze', () => this.freeze(c)));
-        }
-        items.push(trackOf(c).main
-          ? item('layers', 'To overlay', () => edit(() => { c.trackId = freeTrack('video', c.start, c.dur, c.id); c.trIn = null; packMain(); }))
-          : item('layers', 'To main', () => edit(() => { c.trackId = mainTrack().id; packMain(); resolveOverlap(c); })));
+        if (video) items.push(panel('speed', 'Speed', 'speed'), panel('volume', 'Volume', 'volume'));
+        items.push(panel('fx', 'Effects', 'fx'), panel('color', 'Color', 'color'), move, panel('anim', 'Animate', 'animate'), mask, panel('trans', 'Transition', 'trans'), graph, layer);
+        if (video && a.hasAudio) items.push(panel('audio', 'Audio FX', 'afx'));
+        items.push(...time);
+        if (video) items.push(item('reverse', c.reverse ? 'Forward' : 'Reverse', () => edit(() => { c.reverse = !c.reverse; })), item('freeze', 'Freeze', () => this.freeze(c)));
+        items.push(align, item('swap', 'Replace', () => Layers.replace(c)), trackOf(c).main
+          ? item('pip', 'To overlay', () => edit(() => { c.trackId = freeTrack('video', c.start, c.dur, c.id); c.trIn = null; packMain(); }))
+          : item('pip', 'To main', () => edit(() => { c.trackId = mainTrack().id; packMain(); resolveOverlap(c); })), ...look, copy);
       }
-      items.push(item('copy', 'Copy', () => this.duplicate(c)), item('trash', 'Delete', () => this.remove(c), 'danger'));
+      items = items.filter(Boolean);
     }
-    const context = c ? c.id : '';
+    const context = this.many ? 'many' : c ? c.id : '';
     const keep = nav.dataset.context === context ? nav.scrollLeft : 0;
     nav.dataset.context = context;
     nav.replaceChildren(...items);
     nav.scrollLeft = keep;
+  },
+  /* picking several clips: taps add and remove, then one tool acts on all of them */
+  many: null,
+  pickMany(on) { this.closePanel(); this.many = on ? new Set(clipById(this.sel) ? [this.sel] : []) : null; this.sel = null; this.refresh(); if (on) this.toast('Tap every clip you want. Hold one to drag them all.'); },
+  /* layers that followed a clip about to go stay where they are */
+  letGo(c) { for (const x of P.clips) { if (x.parent === c.id) Space.unlink(x, clamp(Player.t, c.start, clipEnd(c))); if (x.matte && x.matte.id === c.id) delete x.matte; } },
+  copyMany() {
+    const list = [...this.many].map(clipById).filter(Boolean), a = Math.min(...list.map((c) => c.start)), z = Math.max(...list.map(clipEnd)), at = Math.max(z, 0), ids = new Map();
+    edit(() => { const fresh = list.map((c) => { const n = clone(c); n.id = uid('c'); delete n.root; ids.set(c.id, n.id); n.start = c.start - a + at; n.trIn = null; return n; }); for (const n of fresh) { if (ids.has(n.parent)) n.parent = ids.get(n.parent); if (n.matte && ids.has(n.matte.id)) n.matte = { ...n.matte, id: ids.get(n.matte.id) }; if (!(trackOf(n).main && P.ripple) && overlaps(n.trackId, n.start, n.dur)) n.trackId = freeTrack(trackOf(n).kind, n.start, n.dur); P.clips.push(n); } packMain(); this.many = new Set(ids.values()); });
+    this.toast('Copied after the last one');
   },
 
   /* ----- panels ----- */
   openPanel(name) {
     const c = clipById(this.sel);
     Player.pause();
-    if (c && ['fx', 'color', 'transform', 'speed', 'text', 'animate'].includes(name) && (Player.t < c.start || Player.t >= clipEnd(c))) Player.seek(c.start + Math.min(c.dur / 2, 0.6));
+    if (c && ['fx', 'color', 'transform', 'speed', 'text', 'animate', 'masks', 'shape', 'graph', 'layer', 'align'].includes(name) && (Player.t < c.start || Player.t >= clipEnd(c))) Player.seek(c.start + Math.min(c.dur / 2, 0.6));
     this.panel = name;
     $('app').classList.add('panel-open');
     $('sheet').hidden = false;
     $('sheetBody').scrollTop = 0;
-    this.renderPanel();
+    this.renderPanel(); Over.draw();
   },
   closePanel() {
-    Pad.close();
+    Pad.close(); if (Over.pen) Over.penStop(); Over.spot = -1;
     liveEnd();
     Voice.stop();
     this.panel = null; this.live = []; this.kfSig = ''; this.sliding = false;
     $('sheet').hidden = true;
     $('app').classList.remove('panel-open');
+    Over.draw();
   },
   renderPanel() {
     if (!this.panel) return;

@@ -178,34 +178,79 @@ void main(){
  else if(t==46){ vec3 h=clamp(abs(fract(p*1.5+vec3(0.0,0.67,0.33))*6.0-3.0)-1.0,0.0,1.0); o=p<0.5?mix(A(uv),vec4(h,1),p*2.0):mix(vec4(h,1),B(uv),p*2.0-1.0); }
  else { float n=floor(p*9.0); o=mod(n,2.0)<0.5?(p<0.66?A(uv):B(uv)):(p<0.33?vec4(1):B(uv)); if(p>0.95) o=B(uv); }
 }`;
-const LAYER_FS = `#version 300 es
+/* Draws one layer flat, turned or in perspective. u_inv takes a screen pixel back to a place on the
+   layer; several of them, a moment apart, make motion blur. Shrunk pictures are read at several
+   points per pixel, so small overlays of 4K footage stay clean. */
+/* what fills the space past the sides of a photo or video that has been moved, turned or shrunk */
+const EDGES = ['', 'mirror', 'repeat'];
+/* One picture put in its place. The program is built with only the parts a layer needs, because the
+   plain case (a video filling the frame) runs for every pixel of every frame:
+   P perspective, M a mask, B motion blur, E mirrored or repeated edges, S samples across one pixel (0 = work it out). */
+const LAYER_FS = (P, M, B, E, S) => `#version 300 es
 precision highp float;
 in vec2 v_uv; out vec4 o;
-uniform sampler2D u_tex; uniform vec2 u_res, u_size, u_off; uniform float u_rot, u_scale, u_opacity, u_flip;
-void main(){
- vec2 d=v_uv*u_res-(u_res*0.5+u_off);
- float c=cos(-u_rot), s=sin(-u_rot); d=mat2(c,s,-s,c)*d; d/=max(u_scale,0.0001);
- vec2 uv=d/u_size+0.5;
- if(u_flip>0.5) uv.x=1.0-uv.x;
- vec2 e=min(uv,1.0-uv)*u_size*u_scale; float a=clamp(min(e.x,e.y)+0.5,0.,1.);
- o=texture(u_tex,clamp(uv,0.,1.))*a*u_opacity;
-}`;
-const BLENDS = ['normal', 'add', 'screen', 'multiply', 'overlay', 'difference', 'lighten', 'darken', 'soft light'];
+uniform sampler2D u_tex, u_mask; uniform vec2 u_res, u_tsize, u_wide; uniform mat3 u_inv[16]; uniform vec3 u_fw[16];
+uniform float u_opacity, u_flip, u_edge; uniform int u_n;
+vec4 pick(vec2 u){
+ ${E ? 'u=u_edge>1.5?fract(u):abs(mod(u-1.0,2.0)-1.0);' : 'u=clamp(u,0.,1.);'}
+ ${M ? 'float k=textureLod(u_mask,u,0.0).a;' : ''}
+ if(u_flip>0.5) u.x=1.0-u.x;
+ return textureLod(u_tex,u,0.0)${M ? '*k' : ''};
+}
+vec4 one(int i){
+ ${P ? `vec3 q=u_inv[i]*vec3(v_uv*u_res,1.0); vec2 uv=q.xy/q.z; vec2 dx=dFdx(uv), dy=dFdy(uv), w=max(abs(dx)+abs(dy),vec2(1e-7));
+ if(dot(u_fw[i],vec3(uv,1.0))<=0.02) return vec4(0.);` : 'vec2 uv=(u_inv[i]*vec3(v_uv*u_res,1.0)).xy, dx=u_inv[i][0].xy, dy=u_inv[i][1].xy, w=max(abs(dx)+abs(dy),vec2(1e-7));'}
+ ${E ? 'float a=1.0;' : 'vec2 e=min(uv,1.0-uv)/w; float a=clamp(min(e.x,e.y)+0.5,0.,1.); if(a<=0.0) return vec4(0.);'}
+ ${S === 1 ? 'return pick(uv)*a;' : `${S ? `const int n=${S};` : 'float fp=max(length(dx*u_tsize),length(dy*u_tsize)); int n=int(clamp(ceil(fp*0.55),1.0,4.0));'}
+ vec4 s=vec4(0.); for(int y=0;y<n;y++) for(int x=0;x<n;x++) s+=pick(uv+dx*((float(x)+0.5)/float(n)-0.5)+dy*((float(y)+0.5)/float(n)-0.5));
+ return s/float(n*n)*a;`}
+}
+void main(){ ${B ? 'vec4 s=vec4(0.); for(int i=0;i<u_n;i++) s+=one(i); o=s/float(max(u_n,1))*u_opacity;' : 'o=one(0)*u_opacity;'} }`;
+/* one layer shown only where another one is */
+const MATTE_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv; out vec4 o; uniform sampler2D u_tex, u_matte; uniform int u_mode;
+void main(){ vec4 m=texture(u_matte,v_uv); float k=u_mode<2?m.a:dot(m.rgb,vec3(0.2126,0.7152,0.0722)); if(u_mode==1||u_mode==3) k=1.0-k; o=texture(u_tex,v_uv)*k; }`;
+const MATTES = [['alpha', 'Inside it'], ['alphaInv', 'Outside it'], ['luma', 'By its brightness'], ['lumaInv', 'By its darkness']];
+const BLENDS = ['normal', 'darken', 'multiply', 'color burn', 'linear burn', 'lighten', 'screen', 'color dodge', 'add', 'overlay', 'soft light', 'hard light', 'vivid light', 'linear light', 'pin light', 'hard mix', 'difference', 'exclusion', 'subtract', 'divide', 'hue', 'saturation', 'color', 'luminosity'];
 const COMP_FS = `#version 300 es
 precision highp float;
 in vec2 v_uv; out vec4 o;
 uniform sampler2D u_base, u_layer; uniform int u_mode; uniform float u_opacity;
+float L(vec3 c){ return dot(c,vec3(0.3,0.59,0.11)); }
+vec3 clip3(vec3 c){ float l=L(c), n=min(c.r,min(c.g,c.b)), x=max(c.r,max(c.g,c.b)); if(n<0.0) c=l+(c-l)*l/max(l-n,1e-5); if(x>1.0) c=l+(c-l)*(1.0-l)/max(x-l,1e-5); return c; }
+vec3 setL(vec3 c,float l){ return clip3(c+(l-L(c))); }
+float sat(vec3 c){ return max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b)); }
+vec3 setS(vec3 c,float s){ float n=min(c.r,min(c.g,c.b)), x=max(c.r,max(c.g,c.b)); return x>n?(c-n)*s/(x-n):vec3(0.); }
+vec3 burn(vec3 b,vec3 s){ return 1.0-min((1.0-b)/max(s,1e-4),1.0); }
+vec3 dodge(vec3 b,vec3 s){ return min(b/max(1.0-s,1e-4),1.0); }
+vec3 hard(vec3 b,vec3 s){ return mix(2.0*b*s,1.0-2.0*(1.0-b)*(1.0-s),step(0.5,s)); }
 void main(){
  vec4 b=texture(u_base,v_uv), l=texture(u_layer,v_uv)*u_opacity;
  vec3 s=l.a>0.0001?l.rgb/l.a:vec3(0.), c=b.rgb, r=s;
- if(u_mode==1) r=min(c+s,1.0);
- else if(u_mode==2) r=1.0-(1.0-c)*(1.0-s);
- else if(u_mode==3) r=c*s;
- else if(u_mode==4) r=mix(2.0*c*s,1.0-2.0*(1.0-c)*(1.0-s),step(0.5,c));
- else if(u_mode==5) r=abs(c-s);
- else if(u_mode==6) r=max(c,s);
- else if(u_mode==7) r=min(c,s);
- else if(u_mode==8) r=(1.0-2.0*s)*c*c+2.0*s*c;
+ if(u_mode==1) r=min(c,s);
+ else if(u_mode==2) r=c*s;
+ else if(u_mode==3) r=burn(c,s);
+ else if(u_mode==4) r=max(c+s-1.0,0.0);
+ else if(u_mode==5) r=max(c,s);
+ else if(u_mode==6) r=1.0-(1.0-c)*(1.0-s);
+ else if(u_mode==7) r=dodge(c,s);
+ else if(u_mode==8) r=min(c+s,1.0);
+ else if(u_mode==9) r=hard(s,c);
+ else if(u_mode==10) r=(1.0-2.0*s)*c*c+2.0*s*c;
+ else if(u_mode==11) r=hard(c,s);
+ else if(u_mode==12) r=mix(burn(c,2.0*s),dodge(c,2.0*s-1.0),step(0.5,s));
+ else if(u_mode==13) r=clamp(c+2.0*s-1.0,0.,1.);
+ else if(u_mode==14) r=mix(min(c,2.0*s),max(c,2.0*s-1.0),step(0.5,s));
+ else if(u_mode==15) r=step(1.0,c+s);
+ else if(u_mode==16) r=abs(c-s);
+ else if(u_mode==17) r=c+s-2.0*c*s;
+ else if(u_mode==18) r=max(c-s,0.0);
+ else if(u_mode==19) r=min(c/max(s,1e-4),1.0);
+ else if(u_mode==20) r=setL(setS(s,sat(c)),L(c));
+ else if(u_mode==21) r=setL(setS(c,sat(s)),L(c));
+ else if(u_mode==22) r=setL(s,L(c));
+ else if(u_mode==23) r=setL(c,L(s));
  o=vec4(mix(c,r,l.a),1.0);
 }`;
 const COPY_FS = `#version 300 es
@@ -228,10 +273,10 @@ class Renderer {
   constructor(canvas) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: true });
     if (!gl) throw new Error('This browser does not support WebGL 2');
-    this.gl = gl; this.canvas = canvas; this.progs = new Map(); this.texs = new Map(); this.fbos = new Map(); this.texts = new Map(); this.w = 0; this.h = 0;
+    this.gl = gl; this.canvas = canvas; this.progs = new Map(); this.texs = new Map(); this.fbos = new Map(); this.texts = new Map(); this.sheets = new Map(); this.echoes = new Map(); this.w = 0; this.h = 0;
     this.setup();
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
-    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.texs.clear(); this.fbos.clear(); this.w = 0; this.setup(); if (this === Player.r) Player.reinit(); });
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.texs.clear(); this.fbos.clear(); this.sheets.clear(); this.texts.clear(); this.w = 0; this.setup(); if (this === Player.r) Player.reinit(); });
   }
   /* state the graphics context forgets when iOS takes it away */
   setup() {
@@ -277,8 +322,9 @@ class Renderer {
     gl.clearColor(0, 0, 0, a); gl.clear(gl.COLOR_BUFFER_BIT); return f;
   }
   /* uniforms: number -> float, array -> vec2/3, {i} int, {arr} float[], {tex} sampler */
-  draw(p, target, uniforms) {
+  draw(p, target, uniforms, over) {
     const gl = this.gl;
+    if (over) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
     gl.useProgram(p.pr);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null);
     gl.viewport(0, 0, this.w, this.h);
@@ -290,9 +336,12 @@ class Renderer {
       else if (Array.isArray(v)) (v.length === 2 ? gl.uniform2fv(l, v) : gl.uniform3fv(l, v));
       else if (v.i !== undefined) gl.uniform1i(l, v.i);
       else if (v.arr) gl.uniform1fv(l, v.arr);
+      else if (v.m3) gl.uniformMatrix3fv(l, false, v.m3);
+      else if (v.v3) gl.uniform3fv(l, v.v3);
       else { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, v.tex); gl.uniform1i(l, unit); unit++; }
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (over) gl.disable(gl.BLEND);
     return target;
   }
   upload(key, el, always, stamp) {
@@ -307,6 +356,36 @@ class Renderer {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     }
     return t;
+  }
+  /* something drawn with a pen on a sheet (shapes, masks) and kept until it changes */
+  sheet(key, sig, w, h, paint) {
+    let e = this.sheets.get(key);
+    if (!e) { e = { canvas: document.createElement('canvas'), sig: null }; this.sheets.set(key, e); }
+    const fresh = sig !== e.sig;
+    if (fresh) {
+      if (e.canvas.width !== w || e.canvas.height !== h) { e.canvas.width = w; e.canvas.height = h; } else e.canvas.getContext('2d').clearRect(0, 0, w, h);
+      const g = e.canvas.getContext('2d'); g.save(); paint(g); g.restore(); e.sig = sig;
+    }
+    return this.upload('sheet:' + key, e.canvas, fresh).tex;
+  }
+  forget(id) {
+    for (const k of ['shape:', 'mask:']) { this.sheets.delete(k + id); const x = this.texs.get('sheet:' + k + id); if (x) { this.gl.deleteTexture(x.tex); this.texs.delete('sheet:' + k + id); } }
+    this.texts.delete(id); const x = this.texs.get('text:' + id); if (x) { this.gl.deleteTexture(x.tex); this.texs.delete('text:' + id); }
+  }
+  /* screen-to-layer matrices at this moment, and around it when the layer has motion blur */
+  places(clip, t, size) {
+    const [W, H] = ASPECTS[P.aspect], kx = this.w / W, ky = this.h / H, sz = [size[0] / kx, size[1] / ky];
+    const at = (q) => { const m = Space.project(clip, q, sz); return [m[0] * kx, m[1] * kx, m[2] * kx, m[3] * ky, m[4] * ky, m[5] * ky, m[6], m[7], m[8]]; };
+    let list = [at(t)];
+    if (clip.mb > 0) {
+      const half = clip.mb / P.fps / 2, a = at(t - half), b = at(t + half);
+      let far = 0;
+      for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]]) { const p = M3.at(a, u, v), q = M3.at(b, u, v), d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (Number.isFinite(d)) far = Math.max(far, d); }
+      if (far > 1.2) { const n = Math.min(16, Math.max(4, Math.ceil(far / 5) + 2)); list = Array.from({ length: n }, (_, i) => at(t + (i / (n - 1) - 0.5) * 2 * half)); }
+    }
+    const inv = [], fw = [];
+    for (const m of list) { const q = M3.inv(m); if (!q) continue; inv.push(q[0], q[3], q[6], q[1], q[4], q[7], q[2], q[5], q[8]); fw.push(m[6], m[7], m[8]); }
+    return { n: fw.length / 3, inv: new Float32Array(inv), fw: new Float32Array(fw) };
   }
   lutTex(id) {
     const key = 'lut:' + id;
@@ -331,7 +410,7 @@ class Renderer {
       if (!f.on || (this.bypass && GRADE_TYPES.includes(f.type))) continue;
       const def = FX[f.type];
       if (!def) continue;
-      const vals = def.params.map((p) => valAt(clip, `fx.${f.id}.${p[0]}`, lt));
+      const vals = def.params.map((p) => liveAt(clip, `fx.${f.id}.${p[0]}`, lt));
       if (f.beat && def.pulse !== undefined) vals[def.pulse] *= beatEnv(t);
       const prog = this.prog('fx:' + f.type, HEAD + def.fs);
       for (let pass = 0; pass < (def.passes || 1); pass++) {
@@ -340,51 +419,81 @@ class Renderer {
         const uni = { u_tex: { tex: cur.tex }, u_res: [this.w, this.h], u_time: t, u_pass: pass, 'u_p[0]': { arr }, u_col: hexRgb(f.color || '#ffffff') };
         if (f.type === 'curves') uni.u_curve = { tex: this.curveTex(f).tex };
         if (f.type === 'lut') { const l = this.lutTex(f.lut); if (!l) continue; uni.u_lut = { tex: l.tex }; uni.u_n = l.n; }
+        /* trails: this effect also sees its own last picture */
+        let keep = null;
+        if (def.feedback) {
+          const key = `echo:${clip.id}:${f.id}`, last = this.echoes.get(key), gap = last === undefined ? 1 : t - last, had = this.fbos.has(key);
+          for (const [k, q] of this.echoes) if (k !== key && Math.abs(q - t) > 1) { const o = this.fbos.get(k); if (o) { this.gl.deleteTexture(o.tex); this.gl.deleteFramebuffer(o.fb); this.fbos.delete(k); } this.echoes.delete(k); }
+          keep = this.fbo(key); if (!had || gap < -1e-4 || gap > 0.3) this.clear(key, 0);
+          this.echoes.set(key, t); uni.u_prev = { tex: keep.tex }; uni.u_dt = clamp(gap, 0, 0.3);
+        }
         const target = this.fbo(slot + (flip ^= 1));
         this.draw(prog, target, uni);
+        if (keep) this.draw(this.prog('copy', COPY_FS), keep, { u_tex: { tex: target.tex }, u_flip: 0, u_opacity: 1 });
         cur = target;
       }
     }
     return cur;
   }
-  clipLayer(clip, t, getSource, slot) {
+  /* onto: a sheet to draw straight on top of, for a layer that needs nothing done to it afterwards */
+  clipLayer(clip, t, getSource, slot, deep = 0, onto = null) {
+    if (clip.hold) t = clip.start + heldTime(clip, t - clip.start);
     const W = this.w, H = this.h, lt = t - clip.start;
-    const base = this.clear(slot, 0);
+    const base = onto || this.clear(slot, 0);
     const an = animState(clip, lt);
-    let tex = null, size = null;
+    let tex = null, size = null, dots = null;
     if (clip.type === 'text') {
       let entry = this.texts.get(clip.id);
       if (!entry) { entry = { canvas: document.createElement('canvas'), sig: '' }; this.texts.set(clip.id, entry); }
-      const sig = textSignature(clip, lt, W, H);
+      const os = sharpness(clip, W, H), sig = textSignature(clip, lt, W, H) + os;
       const fresh = sig !== entry.sig;
-      if (fresh) { renderText(entry.canvas, clip, lt, W, H); entry.sig = sig; }
+      if (fresh) { renderText(entry.canvas, clip, lt, W, H, os); entry.sig = sig; }
       const u = this.upload('text:' + clip.id, entry.canvas, fresh);
-      tex = u.tex; size = [W, H];
+      tex = u.tex; size = [W, H]; dots = [W * os, H * os];
+    } else if (clip.type === 'shape') {
+      const os = sharpness(clip, W, H), S = shapeNow(clip, lt);
+      tex = this.sheet('shape:' + clip.id, JSON.stringify(S) + W + 'x' + H + '@' + os, Math.round(W * os), Math.round(H * os), (g) => { g.scale(os, os); drawShape(g, S, W, H); });
+      size = [W, H]; dots = [W * os, H * os];
     } else if (clip.type === 'media') {
       const s = getSource(clip);
       if (s) {
         const u = this.upload(s.key, s.el, s.dynamic, s.stamp);
         if (u.ready && s.w) {
           const k = (clip.fit === 'contain' ? Math.min : Math.max)(W / s.w, H / s.h);
-          tex = u.tex; size = [s.w * k, s.h * k];
+          tex = u.tex; size = [s.w * k, s.h * k]; dots = [s.w, s.h];
         }
       }
     }
     if (!tex) return base;
-    const layer = this.draw(this.prog('layer', LAYER_FS), base, {
-      u_tex: { tex }, u_res: [W, H], u_size: size,
-      u_off: [(valAt(clip, 'x', lt) + an.dx) * W, (valAt(clip, 'y', lt) + an.dy) * H],
-      u_rot: ((valAt(clip, 'rot', lt) + an.r) * Math.PI) / 180,
-      u_scale: valAt(clip, 'scale', lt) * an.s,
-      u_opacity: clamp(valAt(clip, 'opacity', lt) * an.o, 0, 1),
-      u_flip: clip.flip ? 1 : 0
-    });
-    return this.applyFx(layer, clip, lt, t, slot + '_fx');
+    const at = this.places(clip, t, size), masks = (clip.masks || []).filter((m) => m.on !== false), solid = clamp(liveAt(clip, 'opacity', lt) * an.o, 0, 1);
+    if (!at.n || !solid) return base;
+    let mask = null;
+    if (masks.length) {
+      const now = masksNow(clip, lt), k = Math.min(1, 2048 / Math.max(size[0], size[1])), mw = Math.max(2, Math.round(size[0] * k)), mh = Math.max(2, Math.round(size[1] * k));
+      mask = this.sheet('mask:' + clip.id, JSON.stringify(now) + mw + 'x' + mh, mw, mh, (g) => drawMasks(g, now, mw, mh));
+    }
+    const edge = clip.type === 'media' ? EDGES.indexOf(clip.edge || '') : 0;
+    /* flat to the viewer: how many of the picture's own dots fall in one of ours is the same everywhere */
+    const v = at.inv, flat = at.n === 1 && Math.abs(v[2]) < 1e-9 && Math.abs(v[5]) < 1e-9 && Math.abs(v[8] - 1) < 1e-6;
+    const dense = flat ? clamp(Math.ceil(Math.max(Math.hypot(v[0] * dots[0], v[1] * dots[1]), Math.hypot(v[3] * dots[0], v[4] * dots[1])) * 0.55), 1, 4) : 0;
+    const flags = [flat ? 0 : 1, mask ? 1 : 0, at.n > 1 ? 1 : 0, edge > 0 ? 1 : 0, dense];
+    let layer = this.draw(this.prog('layer' + flags.join(''), LAYER_FS(...flags)), base, {
+      u_tex: { tex }, ...(mask ? { u_mask: { tex: mask } } : {}), u_res: [W, H], u_tsize: dots, 'u_inv[0]': { m3: at.inv }, ...(flat ? {} : { 'u_fw[0]': { v3: at.fw } }), u_n: { i: at.n }, u_opacity: solid, u_flip: clip.flip ? 1 : 0, u_edge: edge
+    }, !!onto);
+    if (onto) return layer;
+    layer = this.applyFx(layer, clip, lt, t, slot + '_fx');
+    const by = clip.matte && deep < 2 && Space.part(clip.matte.id, t);
+    if (by && by !== clip) {
+      const on = t >= by.start - 1e-4 && t < clipEnd(by) + 1e-4, m = on ? this.clipLayer(by, t, getSource, slot + '_m', deep + 1) : this.clear(slot + '_m', 0);
+      layer = this.draw(this.prog('matte', MATTE_FS), this.fbo(slot + '_cut'), { u_tex: { tex: layer.tex }, u_matte: { tex: m.tex }, u_mode: { i: Math.max(0, MATTES.findIndex((x) => x[0] === clip.matte.how)) } });
+    }
+    return layer;
   }
   render(t, getSource) {
     if (this.lost || !this.w) return;
     let flip = 0, base = this.clear('comp0', 1);
     const composite = (layer, mode, opacity) => {
+      if (mode === 'normal' || !BLENDS.includes(mode)) { this.draw(this.prog('copy', COPY_FS), base, { u_tex: { tex: layer.tex }, u_flip: 0, u_opacity: opacity }, true); return; }
       const target = this.fbo('comp' + (flip ^= 1));
       this.draw(this.prog('comp', COMP_FS), target, { u_base: { tex: base.tex }, u_layer: { tex: layer.tex }, u_mode: { i: Math.max(0, BLENDS.indexOf(mode)) }, u_opacity: opacity });
       base = target;
@@ -398,8 +507,12 @@ class Renderer {
       } else if (item.clip.type === 'adjust') {
         const c = item.clip, lt = t - c.start;
         const out = this.applyFx(base, c, lt, t, 'adj');
-        if (out !== base) composite(out, 'normal', clamp(valAt(c, 'opacity', lt), 0, 1));
-      } else composite(this.clipLayer(item.clip, t, getSource, 'lay'), item.clip.blend, 1);
+        if (out !== base) composite(out, 'normal', clamp(liveAt(c, 'opacity', lt), 0, 1));
+      } else if (item.clip.type !== 'null' && item.clip.type !== 'camera') {
+        const c = item.clip;
+        if ((c.blend === 'normal' || !c.blend) && !c.matte && !c.fx.some((f) => f.on)) this.clipLayer(c, t, getSource, 'lay', 0, base);
+        else composite(this.clipLayer(c, t, getSource, 'lay'), c.blend || 'normal', 1);
+      }
     }
     this.draw(this.prog('copy', COPY_FS), null, { u_tex: { tex: base.tex }, u_flip: 1, u_opacity: 1 });
   }

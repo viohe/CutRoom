@@ -59,12 +59,14 @@ const Soundtrack = {
   },
   /* have the file loaded and wound to the white line, so the next tap starts at once */
   cue(t) {
-    const el = this.el;
-    if (!el || !this.url || !this.on) return;
+    if (!this.url || !this.on) return;
+    const el = this.element();
     if (el.src !== this.url) { el.loop = false; el.src = this.url; el.load(); }
     const seek = () => { if (!Player.playing && Math.abs(el.currentTime - t) > 0.03) el.currentTime = t; };
     if (el.readyState >= 1) seek(); else el.addEventListener('loadedmetadata', seek, { once: true });
   },
+  /* iOS only loads sound after a touch: any touch will do, so the first tap on Play finds it ready */
+  touch() { if (this.on && this.url && this.el && !this.el.readyState && !Player.playing && this.el.src === this.url) this.el.load(); },
   /* prepare the next tap's sound once editing pauses */
   later() {
     if (!this.on) return;
