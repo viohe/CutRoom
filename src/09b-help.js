@@ -140,7 +140,7 @@ const Help = {
     if (!this.chats) { this.chats = []; try { const old = await Store.get('kv', 'chats'); if (Array.isArray(old)) this.chats = old; } catch (e) { /* starts empty */ } }
     this.draw();
   },
-  close() { if (this.ctl) this.ctl.abort(); this.closeDrawer(); $('ai').hidden = true; },
+  close() { if (this.ctl) this.ctl.abort(); this.closeDrawer(); $('ai').hidden = true; Home.resume(); },
   fresh() { if (this.ctl) this.ctl.abort(); this.chat = null; this.closeDrawer(); this.draw(); },
   save() {
     if (this.chat && !this.chats.includes(this.chat)) this.chats.unshift(this.chat);

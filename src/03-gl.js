@@ -183,28 +183,29 @@ void main(){
    points per pixel, so small overlays of 4K footage stay clean. */
 /* what fills the space past the sides of a photo or video that has been moved, turned or shrunk */
 const EDGES = ['', 'mirror', 'repeat'];
-const LAYER_FS = `#version 300 es
+/* One picture put in its place. The program is built with only the parts a layer needs, because the
+   plain case (a video filling the frame) runs for every pixel of every frame:
+   P perspective, M a mask, B motion blur, E mirrored or repeated edges, S samples across one pixel (0 = work it out). */
+const LAYER_FS = (P, M, B, E, S) => `#version 300 es
 precision highp float;
 in vec2 v_uv; out vec4 o;
-uniform sampler2D u_tex, u_mask; uniform vec2 u_res, u_tsize; uniform mat3 u_inv[16]; uniform vec3 u_fw[16];
-uniform float u_opacity, u_flip, u_masked, u_edge; uniform int u_n;
-vec4 one(int i){
- vec3 q=u_inv[i]*vec3(v_uv*u_res,1.0); vec2 uv=q.xy/q.z;
- vec2 dx=dFdx(uv), dy=dFdy(uv), w=max(abs(dx)+abs(dy),vec2(1e-7));
- if(dot(u_fw[i],vec3(uv,1.0))<=0.02) return vec4(0.);
- vec2 e=min(uv,1.0-uv)/w; float a=u_edge>0.5?1.0:clamp(min(e.x,e.y)+0.5,0.,1.);
- if(a<=0.0) return vec4(0.);
- float fp=max(length(dx*u_tsize),length(dy*u_tsize)); int n=int(clamp(ceil(fp*0.55),1.0,4.0));
- vec4 s=vec4(0.); float m=0.0;
- for(int y=0;y<n;y++) for(int x=0;x<n;x++){
-  vec2 u=uv+dx*((float(x)+0.5)/float(n)-0.5)+dy*((float(y)+0.5)/float(n)-0.5); u=u_edge>1.5?fract(u):u_edge>0.5?abs(mod(u-1.0,2.0)-1.0):clamp(u,0.,1.);
-  float k=u_masked>0.5?textureLod(u_mask,u,0.0).a:1.0;
-  if(u_flip>0.5) u.x=1.0-u.x;
-  s+=textureLod(u_tex,u,0.0)*k;
- }
- return s/float(n*n)*a;
+uniform sampler2D u_tex, u_mask; uniform vec2 u_res, u_tsize, u_wide; uniform mat3 u_inv[16]; uniform vec3 u_fw[16];
+uniform float u_opacity, u_flip, u_edge; uniform int u_n;
+vec4 pick(vec2 u){
+ ${E ? 'u=u_edge>1.5?fract(u):abs(mod(u-1.0,2.0)-1.0);' : 'u=clamp(u,0.,1.);'}
+ ${M ? 'float k=textureLod(u_mask,u,0.0).a;' : ''}
+ if(u_flip>0.5) u.x=1.0-u.x;
+ return textureLod(u_tex,u,0.0)${M ? '*k' : ''};
 }
-void main(){ vec4 s=vec4(0.); for(int i=0;i<u_n;i++) s+=one(i); o=s/float(max(u_n,1))*u_opacity; }`;
+vec4 one(int i){
+ ${P ? `vec3 q=u_inv[i]*vec3(v_uv*u_res,1.0); vec2 uv=q.xy/q.z; vec2 dx=dFdx(uv), dy=dFdy(uv), w=max(abs(dx)+abs(dy),vec2(1e-7));
+ if(dot(u_fw[i],vec3(uv,1.0))<=0.02) return vec4(0.);` : 'vec2 uv=(u_inv[i]*vec3(v_uv*u_res,1.0)).xy, dx=u_inv[i][0].xy, dy=u_inv[i][1].xy, w=max(abs(dx)+abs(dy),vec2(1e-7));'}
+ ${E ? 'float a=1.0;' : 'vec2 e=min(uv,1.0-uv)/w; float a=clamp(min(e.x,e.y)+0.5,0.,1.); if(a<=0.0) return vec4(0.);'}
+ ${S === 1 ? 'return pick(uv)*a;' : `${S ? `const int n=${S};` : 'float fp=max(length(dx*u_tsize),length(dy*u_tsize)); int n=int(clamp(ceil(fp*0.55),1.0,4.0));'}
+ vec4 s=vec4(0.); for(int y=0;y<n;y++) for(int x=0;x<n;x++) s+=pick(uv+dx*((float(x)+0.5)/float(n)-0.5)+dy*((float(y)+0.5)/float(n)-0.5));
+ return s/float(n*n)*a;`}
+}
+void main(){ ${B ? 'vec4 s=vec4(0.); for(int i=0;i<u_n;i++) s+=one(i); o=s/float(max(u_n,1))*u_opacity;' : 'o=one(0)*u_opacity;'} }`;
 /* one layer shown only where another one is */
 const MATTE_FS = `#version 300 es
 precision highp float;
@@ -321,8 +322,9 @@ class Renderer {
     gl.clearColor(0, 0, 0, a); gl.clear(gl.COLOR_BUFFER_BIT); return f;
   }
   /* uniforms: number -> float, array -> vec2/3, {i} int, {arr} float[], {tex} sampler */
-  draw(p, target, uniforms) {
+  draw(p, target, uniforms, over) {
     const gl = this.gl;
+    if (over) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
     gl.useProgram(p.pr);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null);
     gl.viewport(0, 0, this.w, this.h);
@@ -339,6 +341,7 @@ class Renderer {
       else { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, v.tex); gl.uniform1i(l, unit); unit++; }
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (over) gl.disable(gl.BLEND);
     return target;
   }
   upload(key, el, always, stamp) {
@@ -432,10 +435,11 @@ class Renderer {
     }
     return cur;
   }
-  clipLayer(clip, t, getSource, slot, deep = 0) {
+  /* onto: a sheet to draw straight on top of, for a layer that needs nothing done to it afterwards */
+  clipLayer(clip, t, getSource, slot, deep = 0, onto = null) {
     if (clip.hold) t = clip.start + heldTime(clip, t - clip.start);
     const W = this.w, H = this.h, lt = t - clip.start;
-    const base = this.clear(slot, 0);
+    const base = onto || this.clear(slot, 0);
     const an = animState(clip, lt);
     let tex = null, size = null, dots = null;
     if (clip.type === 'text') {
@@ -461,16 +465,22 @@ class Renderer {
       }
     }
     if (!tex) return base;
-    const at = this.places(clip, t, size), masks = (clip.masks || []).filter((m) => m.on !== false);
+    const at = this.places(clip, t, size), masks = (clip.masks || []).filter((m) => m.on !== false), solid = clamp(liveAt(clip, 'opacity', lt) * an.o, 0, 1);
+    if (!at.n || !solid) return base;
     let mask = null;
     if (masks.length) {
       const now = masksNow(clip, lt), k = Math.min(1, 2048 / Math.max(size[0], size[1])), mw = Math.max(2, Math.round(size[0] * k)), mh = Math.max(2, Math.round(size[1] * k));
       mask = this.sheet('mask:' + clip.id, JSON.stringify(now) + mw + 'x' + mh, mw, mh, (g) => drawMasks(g, now, mw, mh));
     }
-    let layer = this.draw(this.prog('layer', LAYER_FS), base, {
-      u_tex: { tex }, u_mask: { tex: mask || tex }, u_masked: mask ? 1 : 0, u_res: [W, H], u_tsize: dots, 'u_inv[0]': { m3: at.inv }, 'u_fw[0]': { v3: at.fw }, u_n: { i: at.n },
-      u_opacity: clamp(liveAt(clip, 'opacity', lt) * an.o, 0, 1), u_flip: clip.flip ? 1 : 0, u_edge: clip.type === 'media' ? EDGES.indexOf(clip.edge || '') : 0
-    });
+    const edge = clip.type === 'media' ? EDGES.indexOf(clip.edge || '') : 0;
+    /* flat to the viewer: how many of the picture's own dots fall in one of ours is the same everywhere */
+    const v = at.inv, flat = at.n === 1 && Math.abs(v[2]) < 1e-9 && Math.abs(v[5]) < 1e-9 && Math.abs(v[8] - 1) < 1e-6;
+    const dense = flat ? clamp(Math.ceil(Math.max(Math.hypot(v[0] * dots[0], v[1] * dots[1]), Math.hypot(v[3] * dots[0], v[4] * dots[1])) * 0.55), 1, 4) : 0;
+    const flags = [flat ? 0 : 1, mask ? 1 : 0, at.n > 1 ? 1 : 0, edge > 0 ? 1 : 0, dense];
+    let layer = this.draw(this.prog('layer' + flags.join(''), LAYER_FS(...flags)), base, {
+      u_tex: { tex }, ...(mask ? { u_mask: { tex: mask } } : {}), u_res: [W, H], u_tsize: dots, 'u_inv[0]': { m3: at.inv }, ...(flat ? {} : { 'u_fw[0]': { v3: at.fw } }), u_n: { i: at.n }, u_opacity: solid, u_flip: clip.flip ? 1 : 0, u_edge: edge
+    }, !!onto);
+    if (onto) return layer;
     layer = this.applyFx(layer, clip, lt, t, slot + '_fx');
     const by = clip.matte && deep < 2 && Space.part(clip.matte.id, t);
     if (by && by !== clip) {
@@ -483,6 +493,7 @@ class Renderer {
     if (this.lost || !this.w) return;
     let flip = 0, base = this.clear('comp0', 1);
     const composite = (layer, mode, opacity) => {
+      if (mode === 'normal' || !BLENDS.includes(mode)) { this.draw(this.prog('copy', COPY_FS), base, { u_tex: { tex: layer.tex }, u_flip: 0, u_opacity: opacity }, true); return; }
       const target = this.fbo('comp' + (flip ^= 1));
       this.draw(this.prog('comp', COMP_FS), target, { u_base: { tex: base.tex }, u_layer: { tex: layer.tex }, u_mode: { i: Math.max(0, BLENDS.indexOf(mode)) }, u_opacity: opacity });
       base = target;
@@ -497,7 +508,11 @@ class Renderer {
         const c = item.clip, lt = t - c.start;
         const out = this.applyFx(base, c, lt, t, 'adj');
         if (out !== base) composite(out, 'normal', clamp(liveAt(c, 'opacity', lt), 0, 1));
-      } else if (item.clip.type !== 'null' && item.clip.type !== 'camera') composite(this.clipLayer(item.clip, t, getSource, 'lay'), item.clip.blend, 1);
+      } else if (item.clip.type !== 'null' && item.clip.type !== 'camera') {
+        const c = item.clip;
+        if ((c.blend === 'normal' || !c.blend) && !c.matte && !c.fx.some((f) => f.on)) this.clipLayer(c, t, getSource, 'lay', 0, base);
+        else composite(this.clipLayer(c, t, getSource, 'lay'), c.blend || 'normal', 1);
+      }
     }
     this.draw(this.prog('copy', COPY_FS), null, { u_tex: { tex: base.tex }, u_flip: 1, u_opacity: 1 });
   }

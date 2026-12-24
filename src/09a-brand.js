@@ -32,7 +32,7 @@ const Splash = {
 const Sheet = {
   el: null,
   close() { if (this.el) { this.el.remove(); this.el = null; } },
-  open({ title, sub, img, rows, build }) {
+  open({ title, sub, img, rows, build, done = 'Cancel' }) {
     this.close();
     const box = h('div', { class: 'asheet gut' }, h('div', { class: 'grab' }),
       title ? h('div', { class: 'ahead' }, img || null, h('div', null, h('b', null, title), sub ? h('span', null, sub) : null)) : null);
@@ -41,14 +41,14 @@ const Sheet = {
     const row = (r) => h('button', { class: 'arow' + (r.danger ? ' red' : ''), onclick: () => { if (!r.stay) this.close(); r.fn(); } }, icon(r.icon), h('span', null, r.label), r.value ? h('small', null, r.value) : null);
     if (rest.length) box.append(h('div', { class: 'agroup' }, rest.map(row)));
     if (last.length) box.append(h('div', { class: 'agroup' }, last.map(row)));
-    box.append(btn('Cancel', () => this.close(), 'acancel'));
+    box.append(btn(done, () => this.close(), 'acancel'));
     this.el = h('div', { class: 'shade', role: 'dialog', 'aria-label': title || 'Menu' }, box);
     const born = performance.now();
     this.el.addEventListener('click', (e) => { if (e.target === this.el && performance.now() - born > 350) this.close(); });
     $('app').append(this.el);
   },
   /* a yes-or-no before something that can't be taken back */
-  ask({ title, sub, yes, fn }) { this.open({ title, sub, rows: [{ icon: 'trash', label: yes, danger: true, fn }] }); },
+  ask({ title, sub, yes, fn, icon = 'trash' }) { this.open({ title, sub, rows: [{ icon, label: yes, danger: true, fn }] }); },
   /* one line of text */
   name({ title, value, label, done }) {
     this.open({ title, build: (box) => {

@@ -77,7 +77,7 @@ const Loader = {
   /* iOS may not show a frame of a video until the screen has been touched */
   wake() {
     if (!P || Player.playing) return;
-    Pool.unlock();
+    Pool.unlock(); Soundtrack.touch();
     Player.dirty = true;
     for (const meta of Object.values(P.assets)) { const rt = MEDIA.get(meta.id); if (rt && meta.kind === 'video' && !rt.thumbs.length && !rt.retried) { rt.retried = true; queueThumbs(rt, meta); } }
   },
