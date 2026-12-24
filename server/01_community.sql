@@ -353,6 +353,9 @@ begin
   return null;
 end $$;
 create trigger collabs_count after insert or update or delete on app.collabs for each row execute function app.on_collab();
+-- a chat needs two people: when one closes their account it goes, with everything in it
+create function app.on_member_gone() returns trigger language plpgsql security definer set search_path = '' as $$ begin delete from app.chats where id = old.chat; return null; end $$;
+create trigger members_gone after delete on app.members for each row execute function app.on_member_gone();
 create function app.on_profile() returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if tg_op = 'INSERT' then insert into app.stats (who, early) values (new.id, case when (select count(*) from app.profiles) <= 500 then 1 else 0 end); perform app.rank(new.id); return null; end if;
