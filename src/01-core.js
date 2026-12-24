@@ -50,6 +50,10 @@ const ICONS = {
   unmark: 'M6 21V4h12l-3 4 3 4H6M14 16l5 5M19 16l-5 5', link: 'M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h18', slip: 'M4 6h16v12H4zM9 9l-3 3 3 3M15 9l3 3-3 3',
   learn: 'M12 4L2 9l10 5 10-5zM6 11.500V17c3 2.500 9 2.500 12 0v-5.500M22 9v6', check: 'M5 12.500l4.500 4.500L19 7.500', mail: 'M3 6h18v12H3zM3 7l9 7 9-7', out: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
   layout: 'M4 4h16v16H4zM4 10h16M10 10v10', share: 'M12 15V3M8 7l4-4 4 4M8 11H5v10h14V11h-3', open: 'M9 5H5v14h14v-4M13 5h6v6M19 5l-8 8', add: 'M4 4h16v16H4zM12 8v8M8 12h8',
+  shape: 'M3 3h9v9H3zM21 15.500a5.500 5.500 0 1 1-11 0 5.500 5.500 0 0 1 11 0z', camera: 'M3 7h11v10H3zM14 11l7-4v10l-7-4', eye: 'M2 12s4-6.500 10-6.500S22 12 22 12s-4 6.500-10 6.500S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', eyeoff: 'M4 4l16 16M9.500 5.900A10 10 0 0 1 12 5.500c6 0 10 6.500 10 6.500a17 17 0 0 1-3 3.600M6 7.500A17 17 0 0 0 2 12s4 6.500 10 6.500c1.500 0 2.800-.400 4-1',
+  solo: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4', unlock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.500-2', end: 'M18 5v14M5 5l10 7-10 7z',
+  alL: 'M4 3v18M8 6h12v4H8zM8 14h7v4H8z', alC: 'M12 3v18M5 6h14v4H5zM8 14h8v4H8z', alR: 'M20 3v18M4 6h12v4H4zM9 14h7v4H9z', alT: 'M3 4h18M6 8h4v12H6zM14 8h4v7h-4z', alM: 'M3 12h18M6 5h4v14H6zM14 8h4v8h-4z', alB: 'M3 20h18M6 4h4v12H6zM14 9h4v7h-4z',
+  graph: 'M4 20V4M4 20h16M5 17c6 0 5-10 14-11', mask: 'M4 4h16v16H4zM17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0z', swap: 'M4 8h13l-4-4M20 16H7l4 4', brush: 'M14 4l6 6-8 8-6-6zM6 12l-3 9 9-3', pick: 'M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6M9 12l2 2 4-4', view: 'M3 5h18v12H3zM8 21h8M12 17v4',
   help: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 .900-1 1.700M12 17h.01'
 };
 function icon(name, filled) {
@@ -61,7 +65,7 @@ function icon(name, filled) {
 }
 
 /* ---------- easing ---------- */
-const EASES = { linear: [0, 0, 1, 1], easeIn: [0.55, 0, 1, 0.45], easeOut: [0, 0.55, 0.45, 1], easeInOut: [0.65, 0, 0.35, 1] };
+const EASES = { linear: [0, 0, 1, 1], easeIn: [0.55, 0, 1, 0.45], easeOut: [0, 0.55, 0.45, 1], easeInOut: [0.65, 0, 0.35, 1], over: [0.3, 1.3, 0.55, 1], snap: [0.9, 0, 0.1, 1], slowmo: [0.1, 0.75, 0.9, 0.25] };
 function bezierEase(x1, y1, x2, y2, x) {
   const f = (a, b, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
   let lo = 0, hi = 1, t = x;
@@ -71,7 +75,7 @@ function bezierEase(x1, y1, x2, y2, x) {
 function ease(e, x) {
   if (e === 'hold') return 0;
   if (!e || e === 'linear') return x;
-  const c = Array.isArray(e) ? e : EASES[e];
+  const c = Array.isArray(e) ? e : EASES[e] || EASES.easeInOut;
   return bezierEase(c[0], c[1], c[2], c[3], x);
 }
 

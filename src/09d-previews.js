@@ -61,19 +61,21 @@ const PV = {
       clips = [clip('pa', { dur: 0.8, fx: dress, kf: zoom(0.8) }), clip('pb', { start: 0.8, dur: 0.8, fx: dress, kf: zoom(0.8), trIn: { type: tr[0], d: Math.max(0.35, tr[1]) } })];
     }
     if (spec.fx) clips[0].fx = [fx(spec.fx, spec.fx === 'adjust' ? { saturation: 0.5, contrast: 0.3 } : spec.fx === 'mono' ? { contrast: 0.4 } : {})];
-    if (spec.anim) Object.assign(clips[0], spec.out ? { animOut: spec.anim, animDur: 0.9 } : { animIn: spec.anim, animDur: 0.9 });
+    if (spec.shape) { clips = [clip('pa', { opacity: 0.35 }), makeClip({ id: 'ps', type: 'shape', trackId: 'v2', start: 0, dur: 1.6, scale: 1.25, shape: { ...SHAPE_DEFAULT, ...spec.shape }, ...(spec.anim ? { animIn: spec.anim, animDur: 0.8 } : { animIn: 'pop', animDur: 0.5 }) })]; if (spec.shape.kind === 'full') clips = [clips[1]]; }
+    else if (spec.loop) Object.assign(clips[0], { animLoop: spec.loop, scale: 0.8 });
+    else if (spec.anim) Object.assign(clips[0], spec.out ? { animOut: spec.anim, animDur: 0.9 } : { animIn: spec.anim, animDur: 0.9 });
     if (spec.trans) clips = [clip('pa', { dur: 0.8 }), clip('pb', { start: 0.8, dur: 0.8, trIn: { type: spec.trans, d: 0.8 } })];
     try {
       P = { id: 'preview', aspect: '4:5', fps: 30, ripple: true, tracks: [{ id: 'v2', kind: 'video' }, { id: 'v1', kind: 'video', main: true }], markers: [{ t: 0.1 }, { t: 0.8 }], clips,
         assets: { pa: { id: 'pa', kind: 'image', width: 264, height: 330 }, pb: { id: 'pb', kind: 'image', width: 264, height: 330 } } };
       if (spec.text) {
         const text = textPreset(spec.text, 'Aa Bb'); text.size = 25; text.y = 0;
-        P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.textAnim || 'none', animDur: 0.9 }));
+        P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.out ? 'none' : spec.textAnim || 'none', animOut: spec.out ? spec.textAnim || 'none' : 'none', animLoop: spec.textLoop || 'none', animDur: 0.9 }));
       }
       if (T && T.title) { const text = Object.assign(textPreset(T.title[0], T.title[1]), T.title[3]); text.size = Math.min(text.size, 12); text.y = 0; P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: T.title[2], animDur: 0.6 })); }
-      if (spec.textAnim && !spec.text) {
+      if ((spec.textAnim || spec.textLoop) && !spec.text) {
         const text = textPreset('impact', 'Hello'); text.size = 25; text.y = 0;
-        P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.textAnim, animDur: 0.9 }));
+        P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.out ? 'none' : spec.textAnim || 'none', animOut: spec.out ? spec.textAnim : 'none', animLoop: spec.textLoop || 'none', animDur: 0.9 }));
       }
       this.r.render(t, (c) => ({ key: 'pv:' + c.assetId + ':' + this.sampleKey, el: c.assetId === 'pb' ? this.b : this.a, dynamic: false, w: 264, h: 330 }));
     } finally { P = real; }

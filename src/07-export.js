@@ -378,6 +378,20 @@ const Exporter = {
       if (lose) lose.loseContext();
     }
   },
+  /* one frame at full size, as a picture */
+  async still(t) {
+    if (this.running) throw new Error('An export is running');
+    Player.pause(); this.encoding = true;
+    const canvas = document.createElement('canvas'), r = new Renderer(canvas), els = new Map();
+    try {
+      const big = Math.max(...P.clips.filter((c) => assetOf(c) && assetOf(c).height).map((c) => Math.min(assetOf(c).width, assetOf(c).height)), 1080), [w, hh] = exportSize(clamp(big, 1080, 2160)); r.size(w, hh);
+      await Promise.race([Fonts.need(Fonts.used()).then(() => document.fonts && document.fonts.ready), sleep(4000)]);
+      const used = new Set(), at = clamp(t, 0, Math.max(0, projectDuration() - 0.5 / P.fps));
+      for (const c of Pool.videoClipsAt(at)) { const it = Pool.acquire(c, used, true); if (!it) continue; await waitMeta(it.v); await exactSeek(it.v, clamp(srcTime(c, at - c.start) + 0.001, 0, Math.max(0, assetOf(c).duration - 0.01)), assetOf(c).name); els.set(c.id, it.v); }
+      r.render(at, (c) => { const a = assetOf(c); if (a && a.kind === 'video') { const v = els.get(c.id); return v ? { key: 'vid:' + v._id, el: v, dynamic: true, w: v.videoWidth, h: v.videoHeight } : null; } return previewSource(c); });
+      return await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('That frame couldn’t be saved'))), 'image/png'));
+    } finally { this.encoding = false; Player.dirty = true; Pool.trim(); const lose = r.gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); }
+  },
   /* phones without a video encoder (iOS before 16.4): record the preview while it plays */
   async record(w, h0, fps, bitrate, progress, check) {
     const cant = 'This phone can’t record video from a web page. Update iOS, then try again.';

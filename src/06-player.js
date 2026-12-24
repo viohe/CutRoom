@@ -40,7 +40,13 @@ const Pool = {
   },
   videoClipsAt(t) {
     const out = [];
-    for (const item of visualStack(t)) for (const c of item.trans ? [item.a, item.b] : [item.clip]) if (c && c.type === 'media' && assetOf(c) && assetOf(c).kind === 'video') out.push(c);
+    const take = (c, deep) => {
+      if (!c) return;
+      if (c.type === 'media' && assetOf(c) && assetOf(c).kind === 'video' && !out.includes(c)) out.push(c);
+      const by = c.matte && deep < 2 && Space.part(c.matte.id, t); // a video used as a cut-out has to play as well
+      if (by && by !== c && t >= by.start - 1e-4 && t < clipEnd(by)) take(by, deep + 1);
+    };
+    for (const item of visualStack(t)) for (const c of item.trans ? [item.a, item.b] : [item.clip]) take(c, 0);
     return out;
   },
   sync(t, playing) {
@@ -223,7 +229,7 @@ const Player = {
       UI.follow(); UI.updateTime();
       if (Math.floor(t * P.fps) !== this.drawn) this.dirty = true;
       this.pace();
-      if (t >= dur) this.pause();
+      if (t >= dur) { this.pause(); if (View.loop && !Voice.rec && !AudioEngine.tap) { this.t = 0; this.play(); } }
     }
     if (this.dirty) this.draw();
   },
@@ -231,7 +237,7 @@ const Player = {
   pace() {
     const now = performance.now(), gap = now - this.lastDraw;
     this.lastDraw = now;
-    if (gap > 500 || document.hidden) return;
+    if (gap > 500 || document.hidden || this.fixed) return;
     this.slow = this.slow * 0.95 + (gap > 45 ? 0.05 : 0);
     if (this.slow > 0.35 && this.quality > 540) { this.quality = this.quality > 720 ? 720 : 540; this.slow = 0; this.resize(); }
   },
@@ -243,6 +249,8 @@ const Player = {
     this.drawn = this.playing ? Math.floor(t * P.fps) : '';
     this.r.bypass = !!this.bypass;
     this.r.render(t, previewSource);
+    if (!this.playing) Over.draw(); else if (!Over.drawn) Over.draw();
+    Over.drawn = this.playing; // while playing, only the guides stay, and those need drawing once
     if (busy && !this.playing && this.busyFrames++ < 120) this.dirty = true; else this.busyFrames = 0;
   }
 };

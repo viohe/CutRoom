@@ -323,14 +323,37 @@ const PANELS = {
       b.append(note('How strongly this layer changes what is under it.'), kfRow(c, 'opacity', 'Strength', 0, 1, 0.01, fmtPct, 0, 1));
       return easingSection(b, c);
     }
-    b.append(note('You can also drag the picture above, and pinch to resize or rotate.'),
-      kfRow(c, 'x', 'Left/right', -1, 1, 0.005, fmtPct), kfRow(c, 'y', 'Up/down', -1, 1, 0.005, fmtPct),
-      kfRow(c, 'scale', 'Scale', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'rot', 'Rotate', -180, 180, 1, (v) => Math.round(v) + '°'),
-      kfRow(c, 'opacity', 'Opacity', 0, 1, 0.01, fmtPct, 0, 1),
-      line(c.type === 'media' ? chips([['cover', 'Fill frame'], ['contain', 'Fit whole']], c.fit, (v) => edit(() => { c.fit = v; })) : null,
-        btn('Mirror', () => edit(() => { c.flip = !c.flip; }), c.flip ? 'on' : ''),
-        btn('Reset', () => edit(() => { for (const k of ['x', 'y', 'scale', 'rot', 'opacity']) delete c.kf[k]; Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0, opacity: 1, flip: false }); }))),
-      h('div', { class: 'row' }, h('label', null, 'Blend'), h('select', { 'aria-label': 'Blend mode', onchange: (e) => edit(() => { c.blend = e.target.value; }) }, BLENDS.map((m) => h('option', { value: m, selected: m === c.blend }, m)))));
+    const deg = (v) => Math.round(v) + '°';
+    if (c.type === 'camera') {
+      b.append(note('The camera moves over every layer below it. Put layers at different depths (Motion, 3D) to see them slide past each other.'),
+        heading('Look'), kfRow(c, 'x', 'Left/right', -1.5, 1.5, 0.005, fmtPct), kfRow(c, 'y', 'Up/down', -1.5, 1.5, 0.005, fmtPct), kfRow(c, 'scale', 'Zoom', 0.2, 5, 0.01, fmtPct, 0, 1), kfRow(c, 'z', 'Move in', -1.5, 1.2, 0.01, fmtPct),
+        heading('Turn'), kfRow(c, 'ry', 'Around', -90, 90, 1, deg), kfRow(c, 'rx', 'Over and under', -90, 90, 1, deg), kfRow(c, 'rot', 'Roll', -180, 180, 1, deg),
+        heading('Ready-made moves'), chips([['in', 'Push in'], ['out', 'Pull out'], ['orbit', 'Orbit'], ['pan', 'Pan'], ['hand', 'Handheld'], ['none', 'Clear']], '', (v) => { edit(() => {
+          const D = c.dur, set = (k, a, z) => { c.kf[k] = [{ t: 0, v: a, e: 'easeInOut' }, { t: D, v: z, e: 'linear' }]; };
+          for (const k of ['x', 'y', 'z', 'scale', 'rx', 'ry', 'rot']) delete c.kf[k]; Object.assign(c, { x: 0, y: 0, z: 0, scale: 1, rx: 0, ry: 0, rot: 0 }); delete c.wig;
+          if (v === 'in') set('scale', 1, 1.35); if (v === 'out') set('scale', 1.35, 1); if (v === 'orbit') { set('ry', -18, 18); c.scale = 1.2; } if (v === 'pan') { set('x', -0.08, 0.08); c.scale = 1.2; }
+          if (v === 'hand') { c.scale = 1.06; c.wig = { x: { a: 0.008, f: 1.1 }, y: { a: 0.008, f: 1.3 }, rot: { a: 0.7, f: 0.9 } }; }
+        }); if (v !== 'none') preview(c.start, Math.min(3, c.dur)); }));
+      return easingSection(b, c);
+    }
+    const tabs = ['Place', 'Stretch', '3D', 'Blur'], tab = tabs.includes(UI.moveTab) ? UI.moveTab : 'Place';
+    b.append(h('div', { class: 'tabs' }, tabs.map((k) => btn(k, () => { UI.moveTab = k; UI.renderPanel(); }, k === tab ? 'on' : ''))));
+    if (tab === 'Place') {
+      b.append(heading('Place'), kfRow(c, 'x', 'Left/right', -1, 1, 0.005, fmtPct), kfRow(c, 'y', 'Up/down', -1, 1, 0.005, fmtPct),
+        kfRow(c, 'scale', 'Scale', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'rot', 'Rotate', -180, 180, 1, deg), c.type === 'null' ? null : kfRow(c, 'opacity', 'Opacity', 0, 1, 0.01, fmtPct, 0, 1),
+        c.type === 'media' ? chips([['cover', 'Fill frame'], ['contain', 'Fit whole']], c.fit, (v) => edit(() => { c.fit = v; })) : null,
+        h('div', { class: 'duo' }, c.type === 'null' ? null : btn('Mirror', () => edit(() => { c.flip = !c.flip; }), c.flip ? 'on' : ''),
+          btn('Reset', () => edit(() => { for (const k of ['x', 'y', 'scale', 'rot', 'opacity', 'sx', 'sy', 'skew', 'rx', 'ry', 'z', 'ax', 'ay']) delete c.kf[k]; Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0, opacity: 1, sx: 1, sy: 1, skew: 0, rx: 0, ry: 0, z: 0, ax: 0, ay: 0, flip: false }); }))),
+        note('Or drag the picture, pull its corners to resize, and use the round handle to turn it.'));
+    } else if (tab === 'Stretch') {
+      b.append(heading('Stretch'), kfRow(c, 'sx', 'Width', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'sy', 'Height', 0.05, 4, 0.01, fmtPct, 0, 1), kfRow(c, 'skew', 'Lean', -60, 60, 1, deg),
+        heading('Anchor: the point it turns and grows around'), kfRow(c, 'ax', 'Across', -1, 1, 0.01, fmtPct), kfRow(c, 'ay', 'Down', -1, 1, 0.01, fmtPct),
+        h('div', { class: 'nine' }, [-0.5, 0, 0.5].flatMap((y) => [-0.5, 0, 0.5].map((x) => h('button', { 'aria-label': 'Anchor ' + ({ '-0.5': 'top', 0: 'middle', 0.5: 'bottom' })[y] + ' ' + ({ '-0.5': 'left', 0: 'center', 0.5: 'right' })[x], class: Math.abs(c.ax - x) < 0.01 && Math.abs(c.ay - y) < 0.01 ? 'on' : '', onclick: () => edit(() => { delete c.kf.ax; delete c.kf.ay; c.ax = x; c.ay = y; }) })))), note('You can also drag the blue target on the picture.'));
+    } else if (tab === '3D') {
+      b.append(heading('Turn in space'), kfRow(c, 'ry', 'Left/right', -180, 180, 1, deg), kfRow(c, 'rx', 'Up/down', -180, 180, 1, deg), kfRow(c, 'z', 'Depth', -1, 4, 0.01, fmtPct), note('Depth moves the layer toward or away from you. A Camera (main tools) then flies past layers at different depths.'));
+    } else {
+      b.append(heading('Motion blur'), slider('Amount', { min: 0, max: 2, step: 0.05, def: 0.5, fmt: fmtPct, get: () => c.mb || 0, set: (v) => { c.mb = v; } }), h('div', { class: 'duo' }, btn('Natural (50%)', () => edit(() => { c.mb = 0.5; }), c.mb === 0.5 ? 'on' : ''), btn('On every layer', () => { edit(() => { for (const o of P.clips) if (isVisual(o) && o.type !== 'adjust') o.mb = c.mb || 0.5; }); UI.toast('Motion blur is on for every layer'); })), note('Blurs the layer only while it moves: keyframes, animations, camera moves and layers it follows.'));
+    }
     easingSection(b, c);
   } },
   speed: { title: 'Speed', clip: true, render(b, c) {
@@ -355,13 +378,18 @@ const PANELS = {
     b.append(line(btn('Remove all transitions', () => edit(() => P.clips.forEach((o) => { o.trIn = null; })))));
   } },
   animate: { title: 'Animate', clip: true, render(b, c) {
-    const all = c.type === 'text' ? { ...ANIMS, ...TEXT_ANIMS } : ANIMS;
+    const text = c.type === 'text', tabs = [['in', 'Coming in'], ['out', 'Going out'], ['loop', 'All the time']], tab = UI.animTab || 'in';
     PV.prepare();
-    const pick = (key, out) => (v) => { edit(() => { c[key] = v; }); if (v !== 'none') preview(out ? Math.max(c.start, clipEnd(c) - 1.2) : c.start, out ? 1.2 : Math.min(c.dur, 1.6)); };
-    const tiles = (list, key, out) => PV.grid(Object.entries(list).map(([v, name]) => (v === 'none' ? noneTile(c[key] === v, () => pick(key, out)(v))
-      : PV.tile(name, TEXT_ANIMS[v] ? { textAnim: v } : out ? { anim: v, out: true } : { anim: v }, c[key] === v, () => pick(key, out)(v)))));
-    b.append(heading('As it appears'), tiles(all, 'animIn', false), heading('As it leaves'), tiles(ANIMS, 'animOut', true),
-      slider('Length', { min: 0.1, max: 2, step: 0.05, fmt: fmtSec, get: () => c.animDur, set: (v) => { c.animDur = v; } }));
+    b.append(h('div', { class: 'tabs' }, tabs.map(([k, label]) => btn(label, () => { UI.animTab = k; UI.renderPanel(); }, k === tab ? 'on' : ''))));
+    if (tab === 'loop') {
+      const cur = c.animLoop || 'none', pick = (v) => { edit(() => { if (v === 'none') delete c.animLoop; else c.animLoop = v; }); if (v !== 'none') preview(c.start + Math.min(c.dur / 3, 0.8), Math.min(2, c.dur)); };
+      if (cur !== 'none') b.append(slider('Amount', { min: 0.1, max: 3, step: 0.05, def: 1, fmt: fmtPct, get: () => (c.loopAmt === undefined ? 1 : c.loopAmt), set: (v) => { c.loopAmt = v; } }), slider('Speed', { min: 0.1, max: 4, step: 0.05, def: 1, fmt: (v) => v.toFixed(2) + '×', get: () => c.loopSpeed || 1, set: (v) => { c.loopSpeed = v; } }));
+      return b.append(PV.grid([...Object.entries(LOOP_ANIMS), ...(text ? Object.entries(TEXT_LOOPS) : [])].map(([v, name]) => (v === 'none' ? noneTile(cur === v, () => pick(v)) : PV.tile(name, TEXT_LOOPS[v] ? { textLoop: v } : { loop: v }, cur === v, () => pick(v))))));
+    }
+    const out = tab === 'out', key = out ? 'animOut' : 'animIn';
+    const pick = (v) => { edit(() => { c[key] = v; }); if (v !== 'none') preview(out ? Math.max(c.start, clipEnd(c) - Math.max(1.2, (c.animOutDur || c.animDur) + 0.4)) : c.start, out ? 1.2 : Math.min(c.dur, 1.6)); };
+    if (c[key] !== 'none') b.append(slider('Length', { min: 0.1, max: Math.max(0.5, Math.min(5, c.dur / 2)), step: 0.05, def: 0.5, fmt: fmtSec, get: () => (out ? c.animOutDur || c.animDur : c.animDur), set: (v) => { if (out) c.animOutDur = v; else { if (!c.animOutDur) c.animOutDur = c.animDur; c.animDur = v; } } }));
+    b.append(PV.grid([...Object.entries(ANIMS), ...(text ? Object.entries(TEXT_ANIMS) : [])].map(([v, name]) => (v === 'none' ? noneTile(c[key] === v, () => pick(v)) : PV.tile(name, TEXT_ANIMS[v] ? { textAnim: v, out } : { anim: v, out }, c[key] === v, () => pick(v))))));
   } },
   volume: { title: 'Volume', clip: true, render(b, c) {
     b.append(kfRow(c, 'vol', 'Volume', 0, 2, 0.01, fmtPct, 0, 1),
@@ -384,6 +412,14 @@ const PANELS = {
       slider('Semitones', { min: -12, max: 12, step: 1, fmt: (v) => (v > 0 ? '+' : '') + v, get: () => c.pitch || 0, after: (v) => { c.pitch = v; } }));
   } },
   auto: { title: 'Auto sync', render: (b) => Auto.panel(b) },
+  layers: { title: 'Layers', render: (b) => Layers.panel(b) },
+  layer: { title: 'Layer', clip: true, render: (b, c) => Layers.one(b, c) },
+  align: { title: 'Align', render: (b) => Layers.alignPanel(b) },
+  view: { title: 'View', render: (b) => View.panel(b) },
+  graph: { title: 'Graph', clip: true, render: (b, c) => Graph.panel(b, c) },
+  masks: { title: 'Masks', clip: true, render: (b, c) => Masks.panel(b, c) },
+  shapes: { title: 'Shapes', render: (b) => Shapes.picker(b) },
+  shape: { title: 'Shape', clip: true, render: (b, c) => (c.type === 'shape' ? Shapes.panel(b, c) : b.append(note('Select a shape first.'))) },
   beats: { title: 'Beats', render(b) {
     b.append(h('div', { class: 'solo' }, btn('Auto sync does it all', () => UI.openPanel('auto'), 'primary')), heading('Do it by hand'), line(btn('Find the beats in my song', findBeats)),
       note('Or tap the flag button along with the music while it plays.'),
