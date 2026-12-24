@@ -321,7 +321,7 @@ const Auto = {
       h('div', { class: 'gap' }, icon('beat')),
       h('div', null, h('span', null, 'Your song'), !song ? btn('Add song', () => UI.pick('fileAudio', 'music'), 'primary') : songs.length > 1 ? h('select', { 'aria-label': 'Song', onchange: (e) => { this.pick = e.target.value; } }, songs.map((c) => h('option', { value: c.id, selected: c === song }, assetOf(c).name))) : h('b', null, assetOf(song).name))));
     b.append(note('Finds the action in your videos and the beats, build-ups and drops in your song, then cuts and speed-ramps everything into place. Markers you’ve put on videos are used first.'));
-    const go = btn(P.auto && src.length && clipsOn(mainTrack().id).every((c) => c.auto) ? 'Try another version' : 'Sync it', () => { if (P.auto && clipsOn(mainTrack().id).every((c) => c.auto)) this.version++; else this.version = 0; this.run(); }, 'primary');
+    const go = btn(P.auto && src.length && clipsOn(mainTrack().id).every((c) => c.auto) ? 'Try another version' : 'Sync it', () => { if (P.auto && clipsOn(mainTrack().id).every((c) => c.auto)) { this.version++; const t = TEMPLATES.find((q) => q.id === P.auto.tpl); if (t) return Templates.build(t, true); } else this.version = 0; this.run(); }, 'primary');
     go.disabled = !ready;
     b.append(h('div', { class: 'solo' }, go));
     if (this.last && P.auto) b.append(note(this.last + '. Tap any clip, then Speed, to fine-tune its curve.'));

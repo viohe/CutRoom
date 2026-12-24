@@ -6,7 +6,7 @@ const Tutor = {
   run: 0, el: null, paused: false, skip: null, mark: null,
   /* iOS only allows these from a real tap; the last two would leave or wipe the project */
   YOURS: /^(play|choose |add as overlay|add videos|add clips|add song|overlay|record|stop recording|save video|export video|import a \.cube|hear|new project|open|delete|tap to confirm)/i,
-  TOP: { undo: 'btnUndo', redo: 'btnRedo', export: 'btnExport', marker: 'btnMarker', 'add marker': 'btnMarker', flag: 'btnMarker', play: 'btnPlay', project: 'btnProject', 'project name': 'btnProject', shape: 'btnProject', done: 'sheetClose', close: 'modalClose' },
+  TOP: { preview: 'stage', timeline: 'timeline', 'white line': 'playhead', toolbar: 'toolbar', undo: 'btnUndo', redo: 'btnRedo', export: 'btnExport', marker: 'btnMarker', 'add marker': 'btnMarker', flag: 'btnMarker', play: 'btnPlay', project: 'btnProject', 'project name': 'btnProject', shape: 'btnProject', done: 'sheetClose', close: 'modalClose' },
 
   parse(steps) {
     const KINDS = ['select', 'deselect', 'tool', 'tap', 'slider', 'type', 'seek', 'point', 'you'];

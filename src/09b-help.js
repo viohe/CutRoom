@@ -1,8 +1,9 @@
 /* ---------- Ask AI: questions about CutRoom, answered by Claude ----------
    GUIDE is the only thing the assistant knows about the app: keep it in step with the screens. */
+const TPL_NAMES = () => 'Velocity edit, Cinematic travel, Hype reel, Home video, Dream, Black and white, YouTube opener, Photo memories';
 const GUIDE = `
 HOME SCREEN (the back arrow at the top left of the editor, label Home)
-Big "New video" button (pick videos or photos), "Your projects", and Tools: Beats, Speed, Filters, Effects, Text, Add music, Extract audio, Voiceover, Markers. Tabs at the bottom: Edit, AI (this assistant; the menu button at its top left lists earlier chats), Library (Projects, Videos and photos, Sounds), Me (account, storage used, No sound?, Report a problem, Log out, Delete account).
+Big "New video" button (pick videos or photos), "Your projects", and Learn (short walkthroughs that work the real buttons; also under Me), and Tools: Auto sync, Speed, Filters, Effects, Text, Add music, Extract audio, Voiceover, Markers. Tabs at the bottom: Edit, Templates (finished styles filled with your own clips: ${TPL_NAMES()}), AI (this assistant; the menu button at its top left lists earlier chats), Library (Projects, Videos and photos, Sounds), Me (account, storage used, No sound?, Report a problem, Log out, Delete account).
 Press and hold a project, or tap its three dots, to Open, Rename, Duplicate or Delete it. Filters, effects, transitions, animations and title styles are shown as moving previews made from your own footage.
 
 SCREEN LAYOUT
@@ -13,7 +14,7 @@ SCREEN LAYOUT
 - Bottom toolbar: swipe it sideways to see every tool.
 
 BOTTOM TOOLBAR WITH NOTHING SELECTED
-Add (videos or photos, or as overlay), Music (pick an MP3, M4A or a video for its sound; Apple Music songs are locked), Sounds (built-in sound effects, added at the white line), Text, Overlay (picture in picture), Effects (adds an adjustment layer), Color (adjustment layer), Markers, Beats, Voice (record a voiceover), Split (splits the clip under the white line).
+Add (videos or photos, or as overlay), Auto sync, Music (pick an MP3, M4A or a video for its sound; Apple Music songs are locked), Sounds (built-in sound effects, added at the white line), Text, Overlay (picture in picture), Effects (adds an adjustment layer), Color (adjustment layer), Markers, Beats, Voice (record a voiceover), Split (splits the clip under the white line).
 
 BOTTOM TOOLBAR WITH A CLIP SELECTED
 Back, Split, then by clip type:
@@ -37,6 +38,7 @@ PANELS
 - Volume: volume (keyframable), Fade in, Fade out, Left/right, Mute, "Lower under voices" (turns music down when someone talks), "Separate the sound" (video clips).
 - Audio FX: ${Object.values(AFX).map((a) => a[0]).join(', ')}, each with an amount slider, plus voice pitch.
 - Text: styles (${Object.values(TEXT_PRESETS).map((a) => a[0]).join(', ')}), font, size, outline, spacing, shadow, glow, colors, alignment, box, all caps.
+- Auto sync: reads the movement and loud moments in the videos and the beats, build-ups and drops in the song, then cuts and speed-ramps the clips so the action lands on the beats. Needs clips on the main track and a song. "Sync it", then "Try another version". Fine-tune: Energy, Speed ramps, Whole song. Trim the song first to choose which part is used; markers put on videos are used first. The result is ordinary clips with speed dots and markers that can be edited by hand.
 - Beats: "Find the beats in my song" adds markers; cut the main track every beat, every 2 or every 4 (optionally with zoom jumps); "Snap my cuts to beats"; "Clear markers". Markers you add with the flag are kept when beats are found again.
 
 LINING MUSIC UP WITH VIDEO

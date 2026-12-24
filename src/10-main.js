@@ -299,7 +299,7 @@ async function main() {
   Saver.hold = false;
   UI.busy(null);
   UI.refresh();
-  Account.init(); Site.watch();
+  Learn.load(); Account.init(); Site.watch();
   Splash.done();
   if (document.fonts) {
     const redraw = () => { if (Player.r) { Player.r.texts.forEach((e) => { e.sig = ''; }); Player.dirty = true; } };

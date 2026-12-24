@@ -508,3 +508,12 @@ button.arow:active{transform:none;background:var(--key)}
 .ain a{color:var(--accent)}
 .ain input[type=password]{background:#101013;border:1px solid var(--line);border-radius:15px;padding:10px 12px;font-size:17px;min-height:52px;width:100%;color:var(--text)}
 .solo{display:grid}.solo button{min-height:50px;font-size:16px}.pair.ready button{min-height:38px}.pair.ready b{font-family:var(--ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lesson{flex:0 0 158px;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:5px;padding:13px;border-radius:16px;background:var(--card);border-color:rgba(255,255,255,.04);scroll-snap-align:start}
+.lesson i{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:rgba(255,176,46,.16);color:var(--accent);margin-bottom:6px}
+.lesson b{font-size:14px;line-height:1.25}.lesson span{font-size:12px;font-weight:400;color:var(--muted);line-height:1.35}
+.lesson.seen i{background:rgba(62,229,122,.14);color:#3ee57a}
+.arow.tall{min-height:62px}.arow.tall span{display:flex;flex-direction:column;gap:3px}.arow.tall b{font-weight:600}.arow.tall>svg:last-child{width:15px;height:15px;color:var(--muted)}
+.tiles.two{grid-template-columns:1fr 1fr;gap:14px 10px}.tiles.two canvas{border-radius:18px;aspect-ratio:4/5}.tiles.two span{font-size:14px;font-weight:600;color:var(--text)}
+.bigtile{width:min(62%,230px);align-self:center;background:none;border:0;padding:0;box-shadow:none}.bigtile canvas{width:100%;height:auto;border-radius:18px;display:block}.bigtile span{display:none}
+button.wide{width:100%;min-height:52px;font-size:16px;border-radius:16px}
+#homeTabs button i{width:48px}

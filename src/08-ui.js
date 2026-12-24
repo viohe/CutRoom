@@ -62,11 +62,12 @@ async function importFiles(files, role) {
   UI.busy(null);
   if (Home.open && (added || relinked)) setTimeout(() => Home.imported(), 0);
   if (relinked) { UI.toast(`Reconnected ${relinked} missing ${relinked === 1 ? 'file' : 'files'}`); changed(); }
-  if (!added) return;
+  if (!added) { UI.after = null; return; }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (wasEmpty && firstVisual && !role.startsWith('library')) P.aspect = firstVisual.width > firstVisual.height ? '16:9' : firstVisual.width < firstVisual.height ? '9:16' : '1:1';
   if (snapshot() !== before) pushHistory(before);
   changed();
+  if (UI.after) { const then = UI.after; UI.after = null; setTimeout(then, 60); }
 }
 
 /* ---------- interface ---------- */

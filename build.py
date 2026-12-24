@@ -11,6 +11,7 @@ page = ((src / 'head.html').read_text() + '<style>\n' + (src / 'styles.css').rea
 (dist / 'cutroom.html').write_text(page)
 wrapper = (src / 'wrapper.html').read_text().strip()
 (dist / 'test.html').write_text(wrapper + '\n' + page + '</body></html>\n')
+import shutil as _s; _s.copy(root / 'site' / 'cover.png', dist / 'thumb.png')
 print('built', len(page), 'bytes')
 
 # ---- the public website (its own folder of files, served as they are)

@@ -1,7 +1,7 @@
 /* ---------- home: start something, carry on with something, or jump to a tool ---------- */
 const Home = {
   tab: 'edit', after: null, pending: null, shelf: 'projects',
-  TABS: [['edit', 'cut', 'Edit'], ['ai', 'spark', 'AI'], ['library', 'folder', 'Library'], ['me', 'user', 'Me']],
+  TABS: [['edit', 'cut', 'Edit'], ['templates', 'layout', 'Templates'], ['ai', 'spark', 'AI'], ['library', 'folder', 'Library'], ['me', 'user', 'Me']],
   get open() { return !$('home').hidden; },
   init() {
     $('btnHome').replaceChildren(icon('back'));
@@ -90,7 +90,7 @@ const Home = {
   async render(tab, onlyIfNew) {
     this.tab = tab;
     for (const [k] of this.TABS) $('tab_' + k).classList.toggle('on', k === tab);
-    const list = tab === 'me' ? [] : await this.projects();
+    const list = tab === 'me' || tab === 'templates' ? [] : await this.projects();
     if (this.tab !== tab) return;
     /* don't swap a list out from under a finger when nothing in it changed */
     const sig = tab + this.shelf + list.map((x) => x.key + x.p.name + (x.p.thumb || '').length + this.length(x.p)).join();
@@ -116,7 +116,13 @@ const Home = {
       list.length ? h('div', { class: 'hrow' }, h('h2', null, 'Your projects'), btn('See all', () => { this.shelf = 'projects'; this.render('library'); }, 'link')) : null,
       list.length ? h('div', { class: 'recents' }, list.slice(0, 8).map((x) => this.card(x))) : null,
       h('div', { class: 'hrow' }, h('h2', null, 'Tools')),
-      h('div', { class: 'tools' }, tools.map(([ic, label, fn]) => h('button', { onclick: fn }, icon(ic), h('span', null, label))))];
+      h('div', { class: 'tools' }, tools.map(([ic, label, fn]) => h('button', { onclick: fn }, icon(ic), h('span', null, label)))),
+      h('div', { class: 'hrow' }, h('h2', null, 'Learn'), btn('See all', () => Learn.all(), 'link')),
+      h('div', { class: 'recents lessons' }, [...Learn.LESSONS].sort((a, b) => Learn.done.has(a.id) - Learn.done.has(b.id)).slice(0, 7).map((l) => Learn.tile(l)))];
+  },
+  templates() {
+    PV.prepare();
+    return [h('h2', { class: 'big' }, 'Templates'), note('Pick a style, add your clips and a song. The cuts, speed, color and titles are done for you, and you can change any of it after.'), h('div', { class: 'tiles two' }, TEMPLATES.map((t) => Templates.card(t)))];
   },
   library(list) {
     const shelves = [['projects', 'Projects'], ['media', 'Videos and photos'], ['sounds', 'Sounds']];
@@ -141,7 +147,7 @@ const Home = {
     if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { space.textContent = e.usage > 1e9 ? (e.usage / 1e9).toFixed(1) + ' GB' : Math.round((e.usage || 0) / 1e6) + ' MB'; }).catch(() => {});
     return [
       h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
-      h('div', { class: 'agroup' }, users, row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
+      h('div', { class: 'agroup' }, users, row('learn', 'Learn CutRoom', () => Learn.all()), row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
         h('div', { class: 'arow still' }, icon('folder'), h('span', null, 'Space used on this phone'), space)),
       h('div', { class: 'agroup' }, row('out', 'Log out', () => Account.logout()),
         row('trash', 'Delete account', () => Sheet.ask({ title: 'Delete your account?', sub: 'Your email is erased. Projects on this phone stay until you delete them.', yes: 'Delete account', fn: () => Account.remove() }), null, 'red')),

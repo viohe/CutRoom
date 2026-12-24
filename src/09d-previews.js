@@ -54,6 +54,12 @@ const PV = {
     const fx = (type, p, id = 'pv') => { const f = makeFx(type); f.id = id; Object.assign(f.p, p); return f; };
     let clips = [clip('pa')];
     if (spec.look !== undefined) clips[0].fx = [fx('look', { preset: spec.look, amount: 1 })];
+    const T = spec.tpl && TEMPLATES.find((q) => q.id === spec.tpl);
+    if (T) {
+      const dress = [fx('look', { preset: lookId(T.look), amount: 0.85 }, 'pl'), ...T.layer.map(([k, p, beat], i) => { const f = fx(k, p, 'p' + i); if (beat) f.beat = true; return f; })], tr = T.trans.find(Boolean) || ['flash', 0.2];
+      const zoom = (d) => ({ scale: [{ t: 0, v: 1 + T.power * 0.35, e: 'easeOut' }, { t: d, v: 1, e: 'linear' }] });
+      clips = [clip('pa', { dur: 0.8, fx: dress, kf: zoom(0.8) }), clip('pb', { start: 0.8, dur: 0.8, fx: dress, kf: zoom(0.8), trIn: { type: tr[0], d: Math.max(0.35, tr[1]) } })];
+    }
     if (spec.fx) clips[0].fx = [fx(spec.fx, spec.fx === 'adjust' ? { saturation: 0.5, contrast: 0.3 } : spec.fx === 'mono' ? { contrast: 0.4 } : {})];
     if (spec.anim) Object.assign(clips[0], spec.out ? { animOut: spec.anim, animDur: 0.9 } : { animIn: spec.anim, animDur: 0.9 });
     if (spec.trans) clips = [clip('pa', { dur: 0.8 }), clip('pb', { start: 0.8, dur: 0.8, trIn: { type: spec.trans, d: 0.8 } })];
@@ -64,6 +70,7 @@ const PV = {
         const text = textPreset(spec.text, 'Aa Bb'); text.size = 25; text.y = 0;
         P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.textAnim || 'none', animDur: 0.9 }));
       }
+      if (T && T.title) { const text = Object.assign(textPreset(T.title[0], T.title[1]), T.title[3]); text.size = Math.min(text.size, 12); text.y = 0; P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: T.title[2], animDur: 0.6 })); }
       if (spec.textAnim && !spec.text) {
         const text = textPreset('impact', 'Hello'); text.size = 25; text.y = 0;
         P.clips.push(makeClip({ id: 'pt', type: 'text', trackId: 'v2', start: 0, dur: 1.6, text, animIn: spec.textAnim, animDur: 0.9 }));
