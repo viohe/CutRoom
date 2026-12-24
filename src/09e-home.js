@@ -146,8 +146,10 @@ const Home = {
     Account.count().then((n) => { if (!n) return; people.replaceChildren(...[['People signed up', n.total], ['Used it this month', n.month], ['New today', n.today]].filter((x) => x[1] !== undefined).map(([k, v]) => h('div', null, h('b', null, v.toLocaleString()), h('span', null, k)))); people.hidden = false; });
     const space = h('small', null, '');
     if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { space.textContent = e.usage > 1e9 ? (e.usage / 1e9).toFixed(1) + ' GB' : Math.round((e.usage || 0) / 1e6) + ' MB'; }).catch(() => {});
+    const word = (a.email || 'Owner').split('@')[0];
     return [
-      h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
+      Crown.on ? h('div', { class: 'owncard' }, h('div', { class: 'ownsky' }, icon('crown', true)), h('div', { class: 'ownface' }, word[0].toUpperCase()), h('div', { class: 'ownname' }, h('b', { class: 'un own' }, word), Crown.level(), Crown.pill(), Crown.badge(28)), h('small', null, a.email),
+        h('div', { class: 'ownbar' }, h('div', null, h('b', null, 'Level', icon('infinity')), h('span', null, 'Nothing is above this')), h('i'))) : h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
       people,
       h('div', { class: 'agroup' }, Site.on && !Site.installed() && (IS_IOS || Site.prompt) ? row('add', 'Put CutRoom on your Home Screen', () => Account.install()) : null, row('learn', 'Learn CutRoom', () => Learn.all()), row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
         h('div', { class: 'arow still' }, icon('folder'), h('span', null, 'Space used on this phone'), space)),

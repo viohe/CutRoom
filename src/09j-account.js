@@ -103,11 +103,48 @@ const Account = {
     try { return { total: (await c.db.collection('members').get()).size }; } catch (e) { return null; }
   },
   init() {
-    window.addEventListener('online', () => this.sync());
+    window.addEventListener('online', () => { this.sync(); this.crown(); });
+    if (!Site.on) return this.here();
     if (this.me) { this.sync(); return; }
     if (Site.on && !Site.installed() && !this.skipped() && (IS_IOS || Site.prompt)) return this.install();
     this.show();
-    if (!Site.on) this.cloud(); // warmed up while the form is filled in
+  },
+  /* Inside Claude, Claude already knows who is here. The account is kept with them as well as on this
+     phone, so it comes back by itself if the phone has forgotten it. Nobody signs up twice. */
+  async here() {
+    if (this.me) { this.sync(); return this.crown(); }
+    let left = false; try { left = !!localStorage.getItem('cr.left'); } catch (e) { /* optional */ }
+    if (left) { this.show(); return this.crown(); }
+    const box = $('auth'); box.hidden = false; box.replaceChildren(h('div', { class: 'gut away' }, logo(), h('div', { class: 'turning', role: 'status', 'aria-label': 'Opening your account' }), 'Opening your account'));
+    const back = this.recall(), found = await Promise.race([back, sleep(8000)]);
+    if (found) return this.enter();
+    if (!this.me) this.show();
+    /* a slow answer still counts, as long as the form is untouched */
+    if (found === undefined) back.then((ok) => { const f = $('authEmail'); if (ok && f && !f.value) this.enter(); else if (ok && f) this.me = null; });
+    this.crown();
+  },
+  async recall() {
+    const c = await this.cloud(); if (!c) return false;
+    for (let n = 0; n < 3; n++) {
+      try {
+        const s = await c.mine.get();
+        if (s.exists) { const d = s.data(); if (!d.email) return false; this.me = { email: d.email, joined: d.joined || Date.now(), synced: true }; this.keep(); return true; }
+        if (!s.metadata || !s.metadata.fromCache) return false;
+      } catch (e) { Loader.note('account: ' + (e.code || e.message)); }
+      await sleep(1200);
+    }
+    return false;
+  },
+  enter() { const box = $('auth'); box.hidden = true; box.replaceChildren(); if (Home.open) Home.render(Home.tab); this.crown(); },
+  /* Is this the owner of CutRoom? Claude answers that from who is signed in to Claude, so it can't be claimed. */
+  async crown() {
+    if (Site.on) return;
+    const c = await this.cloud(); let mine = false; try { mine = !!c && (await c.user.isOwner()) === true; } catch (e) { /* not known: no crown */ }
+    if (mine !== Crown.on) { Crown.on = mine; Crown.chip(); if (Home.open && Home.tab === 'me') Home.render('me'); }
+    if (!mine || !this.me || !$('auth').hidden || this.hailed) return;
+    this.hailed = true;
+    try { if (localStorage.getItem('cr.hailed')) return; const s = await c.mine.get(); if (s.exists && s.data().hailed) return; } catch (e) { return; }
+    Crown.hail(() => { try { localStorage.setItem('cr.hailed', '1'); } catch (e) { /* optional */ } c.mine.update({ hailed: true }).catch(() => {}); });
   },
   skipped() { try { return !!localStorage.getItem('cr.noinstall'); } catch (e) { return false; } },
   /* first visit on a phone: the Home Screen version keeps projects safe and opens full screen */
@@ -137,9 +174,8 @@ const Account = {
       if (better && sure !== email) { sure = email; msg.replaceChildren('Did you mean ', btn(better, () => { input.value = better; msg.textContent = ''; form.requestSubmit(); }, 'link'), '? If not, tap Continue again.'); return; }
       input.blur();
       this.me = { email, joined: Date.now() };
-      await this.keep();
-      box.hidden = true; box.replaceChildren();
-      if (Home.open) Home.render(Home.tab);
+      await this.keep(); try { localStorage.removeItem('cr.left'); } catch (x) { /* optional */ }
+      this.enter();
       this.sync(); // the app never waits for this
     } }, h('label', { for: 'authEmail' }, 'Your email'), input, msg, h('button', { class: 'primary', type: 'submit' }, 'Continue'));
     box.replaceChildren(h('div', { class: 'gut ain' }, logo(), h('h1', null, 'Welcome to CutRoom'), h('p', { class: 'note' }, 'Enter your email to start. There is no password to remember.'), form,
@@ -158,7 +194,7 @@ const Account = {
     try { localStorage.removeItem('cr.account'); } catch (e) { /* optional */ }
     try { await Store.del('kv', 'account'); } catch (e) { /* optional */ }
   },
-  async logout() { await this.forget(); this.show(); },
+  async logout() { try { if (!Site.on) localStorage.setItem('cr.left', '1'); } catch (e) { /* optional */ } await this.forget(); this.show(); },
   async remove() {
     if (Site.on) {
       try { await Site.call('leave_app', { device: await Site.device() }); }

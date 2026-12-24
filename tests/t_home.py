@@ -2,7 +2,7 @@ from common import *
 M = ROOT/'media'
 CLOUD = """try{localStorage.removeItem('cr.account')}catch(e){}; window.__db=JSON.parse(sessionStorage.getItem('db')||'{}');
 const sv=()=>sessionStorage.setItem('db',JSON.stringify(window.__db));
-const doc=(p)=>({get:async()=>({exists:p in __db,data:()=>__db[p]}),set:async(d)=>{__db[p]=d;sv()},delete:async()=>{delete __db[p];sv()}});
+const doc=(p)=>({get:async()=>({exists:p in __db,data:()=>__db[p]}),set:async(d)=>{__db[p]=d;sv()},update:async(d)=>{__db[p]={...__db[p],...d}; sessionStorage.setItem('db',JSON.stringify(__db))},delete:async()=>{delete __db[p];sv()}});
 window.claude={use:async(n)=>n==='db'?{doc,collection:(c)=>({get:async()=>({size:Object.keys(__db).filter(k=>k.startsWith(c+'/')).length})})}:n==='user'?{id:async()=>'u_1',isOwner:async()=>true}:null};"""
 async def main():
     async with async_playwright() as p:
@@ -15,6 +15,7 @@ async def main():
             await page.fill('#authEmail',' Me@Example.com '); await page.tap('#auth button[type=submit]'); await page.wait_for_timeout(500)
             r=await E("[document.getElementById('auth').hidden, JSON.stringify(__db)]"); d=json.loads(r[1])
             check(f'{tag}: account made, email only in the private part', r[0] and d['data/users/u_1/profile']['email']=='me@example.com' and list(d['members/u_1'])==['joined'], r)
+            await page.wait_for_selector('.hail .primary', timeout=8000); await page.tap('.hail .primary'); await page.wait_for_timeout(200)
             await page.tap('#tab_me'); await page.wait_for_timeout(300)
             t=await page.inner_text('#homeBody'); check(f'{tag}: Me shows the account and, to the owner, the count', 'me@example.com' in t and 'People signed up' in t and t.split('People signed up')[0].strip().endswith('1'), t[:120])
             await page.tap('text=Log out'); await page.wait_for_timeout(200)
