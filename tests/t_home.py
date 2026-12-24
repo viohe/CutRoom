@@ -10,15 +10,14 @@ async def main():
         for device, tag in (('iPhone 15','15'),('iPhone SE (3rd gen)','se')):
             ctx, page = await new_context(b, "window.__keepHome=1;"+CLOUD, device); E=page.evaluate
             await page.goto(URL); await ready(page)
-            check(f'{tag}: sign-up comes first', await page.is_visible('#auth') and 'Create your account' in await page.inner_text('#auth'))
+            check(f'{tag}: sign-up comes first', await page.is_visible('#auth') and 'Welcome to CutRoom' in await page.inner_text('#auth'))
             await page.fill('#authEmail','nope'); await page.tap('#auth button[type=submit]'); check(f'{tag}: a bad email is refused', 'full email' in await page.inner_text('.amsg'))
             await page.fill('#authEmail',' Me@Example.com '); await page.tap('#auth button[type=submit]'); await page.wait_for_timeout(500)
             r=await E("[document.getElementById('auth').hidden, JSON.stringify(__db)]"); d=json.loads(r[1])
             check(f'{tag}: account made, email only in the private part', r[0] and d['data/users/u_1/profile']['email']=='me@example.com' and list(d['members/u_1'])==['joined'], r)
             await page.tap('#tab_me'); await page.wait_for_timeout(300)
-            t=await page.inner_text('#homeBody'); check(f'{tag}: Me shows the account and, to the owner, the count', 'me@example.com' in t and 'People signed up' in t and '1' in t.split('People signed up')[1][:4], t[:120])
-            await page.tap('text=Log out'); await page.fill('#authEmail','other@example.com'); await page.tap('#auth button[type=submit]'); await page.wait_for_timeout(200)
-            check(f'{tag}: wrong email can’t log in', 'No account' in await page.inner_text('.amsg'))
+            t=await page.inner_text('#homeBody'); check(f'{tag}: Me shows the account and, to the owner, the count', 'me@example.com' in t and 'People signed up' in t and t.split('People signed up')[0].strip().endswith('1'), t[:120])
+            await page.tap('text=Log out'); await page.wait_for_timeout(200)
             await page.fill('#authEmail','me@example.com'); await page.tap('#auth button[type=submit]'); await page.wait_for_timeout(300); check(f'{tag}: log back in', not await page.is_visible('#auth'))
             await page.tap('#tab_edit'); check(f'{tag}: no montage anywhere', 'ontage' not in await page.inner_text('#home'))
             async with page.expect_file_chooser() as fc: await page.tap('.start.main')

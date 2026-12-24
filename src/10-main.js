@@ -288,6 +288,7 @@ async function openStorage() {
   }
 }
 
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); Site.prompt = e; });
 async function main() {
   if (window.claude && window.claude.use) Downloads = window.claude.use('downloads').catch(() => null);
   try { Player.init($('view')); } catch (e) { Splash.done(); UI.busy(e.message + '. Open this page in Safari on iOS 16 or later.'); return; }

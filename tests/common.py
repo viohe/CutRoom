@@ -1,7 +1,8 @@
 import asyncio, subprocess, sys, time, base64, pathlib
 from playwright.async_api import async_playwright
 ROOT = pathlib.Path(__file__).parent
-URL = 'http://localhost:8765/test.html'
+import os
+URL = os.environ.get('CR_URL','http://localhost:8765/test.html')
 ARGS = ['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--ignore-gpu-blocklist','--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']
 RESULTS = []
 def check(name, ok, detail=''):
