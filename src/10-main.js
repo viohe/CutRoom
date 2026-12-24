@@ -286,8 +286,9 @@ async function openStorage() {
     }
     const id = await Store.get('kv', 'current');
     const text = id ? await Store.get('kv', 'project:' + id) : undefined;
-    if (text !== undefined) {
-      const project = readProject(text);
+    const project = text !== undefined && readProject(text);
+    /* what is left of the first version's demo is not reopened; it stays in the list */
+    if (project && project.name !== 'Demo montage') {
       /* the last attempt to open this never finished: ask instead of trying forever */
       const again = Loader.marked() !== project.id || await startChoice('Your project didn’t finish opening', 'It is still saved. You can try it again, or start a new project and open this one later from the project button.',
         [['Try again', true, 'primary'], ['Start a new project', false]]);
