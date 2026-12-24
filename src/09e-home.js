@@ -1,13 +1,14 @@
 /* ---------- home: start something, carry on with something, or jump to a tool ---------- */
 const Home = {
   tab: 'edit', after: null, pending: null, shelf: 'projects',
-  TABS: [['edit', 'cut', 'Edit'], ['templates', 'layout', 'Templates'], ['ai', 'spark', 'AI'], ['library', 'folder', 'Library'], ['me', 'user', 'Me']],
+  /* the community needs the website; the copy inside Claude keeps the Library there instead */
+  get TABS() { return Site.on ? [['edit', 'cut', 'Edit'], ['templates', 'layout', 'Templates'], ['feed', 'compass', 'Feed'], ['ai', 'spark', 'AI'], ['inbox', 'inbox', 'Inbox'], ['me', 'user', 'Me']] : [['edit', 'cut', 'Edit'], ['templates', 'layout', 'Templates'], ['ai', 'spark', 'AI'], ['library', 'folder', 'Library'], ['me', 'user', 'Me']]; },
   get open() { return !$('home').hidden; },
   init() {
     $('btnHome').replaceChildren(icon('back'));
     $('btnHome').onclick = () => this.show();
     $('homeLogo').replaceChildren(logo(), h('h1', null, 'CutRoom'));
-    $('homeTabs').replaceChildren(...this.TABS.map(([key, ic, label]) => h('button', { id: 'tab_' + key, 'data-tab': key, onclick: () => (key === 'ai' ? Help.open() : this.render(key)) }, h('i', null, icon(ic)), label)));
+    $('homeTabs').replaceChildren(...this.TABS.map(([key, ic, label]) => h('button', { id: 'tab_' + key, 'data-tab': key, onclick: () => { if (key !== 'ai') return this.render(key); if (Feed.reel) Feed.reel.pause(); Help.open(); } }, h('i', null, icon(ic)), label)));
   },
   async show(tab = 'edit') {
     Player.pause(); UI.closePanel(); UI.sel = null;
@@ -18,7 +19,7 @@ const Home = {
   },
   hide() {
     if (!this.open) return;
-    $('home').hidden = true;
+    $('home').hidden = true; Feed.hide(); Pages.clear();
     this.flag(false);
     UI.refresh(); Player.dirty = true; UI.follow();
   },
@@ -87,15 +88,24 @@ const Home = {
     if (P.clips.length && !list.some((x) => x.p.id === P.id)) list.unshift({ key: 'project:' + P.id, p: P });
     return list;
   },
+  /* back from a page that was on top */
+  resume() { if (this.open && this.tab === 'feed' && $('ai').hidden && $('auth').hidden) Feed.show(); setTimeout(() => Ranks.celebrate(), 400); },
+  /* draw a tab again, if it is the one showing. quiet: only when what it shows has changed */
+  refresh(tab, force, quiet) { if (this.open && this.tab === tab && (!quiet || this.mine !== this.meSig())) this.render(tab); },
+  meSig() { const m = { ...Account.me }; delete m.at; delete m.unread; delete m.fresh; return JSON.stringify(m); },
   async render(tab, onlyIfNew) {
-    this.tab = tab;
-    for (const [k] of this.TABS) $('tab_' + k).classList.toggle('on', k === tab);
-    const list = tab === 'me' || tab === 'templates' ? [] : await this.projects();
+    const from = this.tab; this.tab = tab;
+    for (const [k] of this.TABS) $('tab_' + k).classList.toggle('on', k === tab || (tab === 'library' && Site.on && k === 'edit'));
+    $('home').classList.toggle('feeding', tab === 'feed'); $('home').classList.toggle('mine', tab === 'me' && Net.on && Net.in);
+    if (tab === 'feed') { this.sig = ''; if (from !== 'feed' || !onlyIfNew) Feed.show(); return; }
+    Feed.hide();
+    const list = ['me', 'templates', 'inbox'].includes(tab) ? [] : await this.projects();
     if (this.tab !== tab) return;
     /* don't swap a list out from under a finger when nothing in it changed */
     const sig = tab + this.shelf + list.map((x) => x.key + x.p.name + (x.p.thumb || '').length + this.length(x.p)).join();
     if (onlyIfNew && sig === this.sig) return;
     this.sig = sig;
+    if (Ranks.waiting.length) setTimeout(() => Ranks.celebrate(), 350);
     const body = $('homeBody'), top = body.dataset.tab === tab ? body.scrollTop : 0;
     body.replaceChildren(...this[tab](list).filter(Boolean)); body.dataset.tab = tab; body.scrollTop = top;
   },
@@ -138,7 +148,15 @@ const Home = {
         : h('button', { onclick: () => use(a), 'aria-label': 'Add ' + a.name }, t ? h('img', { src: t.src, alt: '' }) : icon('media'), a.kind === 'video' ? h('span', null, fmtTime(a.duration)) : null); }))
         : h('div', { class: 'none' }, icon(audio ? 'music' : 'media'), h('b', null, audio ? 'No sounds yet' : 'No videos or photos yet')), add];
   },
+  inbox() { return Inbox.page(); },
   me() {
+    if (Net.on) {
+      if (!Net.in) return [h('div', { class: 'none' }, icon('user'), h('b', null, 'You’re not logged in'), btn('Log in or sign up', () => Account.join(), 'primary')), Settings.help()];
+      const m = Account.me, s = m.stats || {}, box = h('div'); this.mine = this.meSig(); setTimeout(() => Account.soon(), 0);
+      Profile.draw(box, { ...m, mine: true, followers: s.followers || 0, following: s.following || 0, likes: s.likes || 0, posts: s.posts || 0, xp: s.xp || 0 });
+      if (!m.recovery && Date.now() - new Date(m.joined) > 36e5 / 6) box.insertBefore(h('button', { class: 'arow nudge', onclick: () => Settings.recovery() }, icon('lock'), h('span', null, 'Save a recovery code', h('small', { class: 'sub' }, 'So you can get back in if you forget your password')), icon('right')), box.querySelector('.ptabs'));
+      return [box];
+    }
     const a = Account.me || { email: '', joined: Date.now() };
     const row = (ic, label, fn, value, cls) => h('button', { class: 'arow' + (cls ? ' ' + cls : ''), onclick: fn }, icon(ic), h('span', null, label), value instanceof Node ? value : value ? h('small', null, value) : null);
     /* only the owner's phone gets these numbers */
@@ -146,10 +164,13 @@ const Home = {
     Account.count().then((n) => { if (!n) return; people.replaceChildren(...[['People signed up', n.total], ['Used it this month', n.month], ['New today', n.today]].filter((x) => x[1] !== undefined).map(([k, v]) => h('div', null, h('b', null, v.toLocaleString()), h('span', null, k)))); people.hidden = false; });
     const space = h('small', null, '');
     if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { space.textContent = e.usage > 1e9 ? (e.usage / 1e9).toFixed(1) + ' GB' : Math.round((e.usage || 0) / 1e6) + ' MB'; }).catch(() => {});
+    const word = (a.email || 'Owner').split('@')[0];
     return [
-      h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
+      Crown.on ? h('div', { class: 'owncard' }, h('div', { class: 'ownsky' }, icon('crown', true)), h('div', { class: 'ownface' }, word[0].toUpperCase()), h('div', { class: 'ownname' }, h('b', { class: 'un own' }, word), Crown.level(), Crown.pill(), Crown.badge(28)), h('small', null, a.email),
+        h('div', { class: 'ownbar' }, h('div', null, h('b', null, 'Level', icon('infinity')), h('span', null, 'Nothing is above this')), h('i'))) : h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
       people,
-      h('div', { class: 'agroup' }, Site.on && !Site.installed() && (IS_IOS || Site.prompt) ? row('add', 'Put CutRoom on your Home Screen', () => Account.install()) : null, row('learn', 'Learn CutRoom', () => Learn.all()), row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
+      h('a', { class: 'arow webrow', href: 'https://viohe.github.io/CutRoom/', target: '_blank', rel: 'noopener' }, icon('compass'), h('span', null, 'CutRoom on the web', h('small', { class: 'sub' }, 'Profiles, posting, followers and messages')), icon('right')),
+      h('div', { class: 'agroup' }, row('learn', 'Learn CutRoom', () => Learn.all()), row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
         h('div', { class: 'arow still' }, icon('folder'), h('span', null, 'Space used on this phone'), space)),
       h('div', { class: 'agroup' }, row('out', 'Log out', () => Account.logout()),
         row('trash', 'Delete account', () => Sheet.ask({ title: 'Delete your account?', sub: 'You are removed from the count. Projects on this phone stay until you delete them.', yes: 'Delete account', fn: () => Account.remove() }), null, 'red')),

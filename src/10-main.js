@@ -154,7 +154,8 @@ const Modals = {
         heading('Frame rate'), chips([[30, '30 fps'], [60, '60 fps']], opt.fps, set('fps')),
         heading('Quality'), chips([['standard', 'Standard'], ['high', 'High']], opt.quality, set('quality')),
         note(`${w} × ${ht}, ${fmtTime(projectDuration())} long, up to about ${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB. 4K needs a recent iPhone.`),
-        line(btn('Export video', () => this.runExport(opt), 'primary')));
+        line(btn('Export video', () => this.runExport(opt), 'primary')),
+        ...(Net.on ? [heading('Or share it here'), line(btn('Post to CutRoom', () => { this.close(); if (Net.in) Poster.compose(); else Account.join('Make a free account to post.'); })), note('Makes a smaller copy for the website, then puts it on your profile.')] : []));
     });
     draw();
   },
@@ -169,6 +170,7 @@ const Modals = {
     const here = () => fill.isConnected && !$('modal').hidden;
     try {
       const out = await Exporter.run(opt, (p, text) => { fill.style.width = Math.round(p * 100) + '%'; status.textContent = `${text} (${Math.round(p * 100)}%)`; });
+      Account.madeEdit();
       if (!here()) return;
       const filename = (P.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'My edit') + '.' + out.ext;
       if (this.url) URL.revokeObjectURL(this.url);
@@ -183,7 +185,7 @@ const Modals = {
             const why = { too_large: 'That file is too large to save here. Export at a smaller size.', rate_limited: 'Too many saves in a row. Wait a moment, then tap Save again.' };
             UI.toast(why[e.code] || e.message || 'Could not save here');
           }
-        }, 'primary'), btn('Back to editing', () => this.close())),
+        }, 'primary'), Net.on ? btn('Post it', () => { this.close(); Poster.compose(); }) : null, btn('Back to editing', () => this.close())),
         note(Site.on ? 'Tap Save video, then choose Save Video to put it in Photos.' : 'If it lands in the Files app, open it there, tap Share, then Save Video to put it in Photos.'));
     } catch (e) {
       if (e.cancelled || !here()) return;

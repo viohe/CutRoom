@@ -110,7 +110,7 @@ function exportSize(res) {
   const [W, H] = ASPECTS[P.aspect], k = res / Math.min(W, H);
   return [even(W * k), even(H * k)];
 }
-const exportBitrate = (w, h, fps, q) => Math.min(160e6, Math.round(w * h * fps * (q === 'high' ? 0.2 : 0.11)));
+const exportBitrate = (w, h, fps, q, rate) => (rate ? Math.round(rate) : Math.min(160e6, Math.round(w * h * fps * (q === 'high' ? 0.2 : 0.11))));
 /* stay under 3.6 GB so the finished file can still be opened and shared */
 const fitBitrate = (rate, dur) => Math.round(Math.min(rate, Math.max(1e6, (3.6e9 * 8) / Math.max(dur, 1) - 2e6)));
 async function pickVideoConfig(w, h, fps, bitrate) {
@@ -283,7 +283,7 @@ const Exporter = {
     this.queue = next.catch(() => {});
     return next;
   },
-  async start(job, { res, fps, quality }, progress) {
+  async start(job, { res, fps, quality, rate }, progress) {
     const check = () => { if (job !== this.job) throw new Cancelled(); };
     check();
     Player.pause();
@@ -294,12 +294,12 @@ const Exporter = {
       const dur = projectDuration();
       const hasSound = P.clips.some(audible);
       let [w, h0] = exportSize(res);
-      const cfg = window.VideoEncoder && window.VideoFrame ? await pickVideoConfig(w, h0, fps, fitBitrate(exportBitrate(w, h0, fps, quality), dur)) : null;
+      const cfg = window.VideoEncoder && window.VideoFrame ? await pickVideoConfig(w, h0, fps, fitBitrate(exportBitrate(w, h0, fps, quality, rate), dur)) : null;
       check();
       if (!cfg) {
         if (window.VideoEncoder && res > 1080) throw new Error('This phone cannot encode that size. Choose 1080p.');
         if (res > 1080) [w, h0] = exportSize(1080);
-        return await this.record(w, h0, Math.min(fps, 60), exportBitrate(w, h0, Math.min(fps, 60), quality), progress, check);
+        return await this.record(w, h0, Math.min(fps, 60), exportBitrate(w, h0, Math.min(fps, 60), quality, rate), progress, check);
       }
       this.encoding = true;
       if (document.fonts) await Promise.race([Fonts.need(Fonts.used()).then(() => document.fonts.ready), sleep(4000)]);
