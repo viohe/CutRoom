@@ -222,7 +222,10 @@ function drawTitle(g, c, lt, W, H, os) {
   const pIn = textProgress(c, lt), pOut = textLeaving(c, lt), name = pIn < 1 ? c.animIn : pOut < 1 ? c.animOut : '', prog = pIn < 1 ? pIn : pOut;
   const say = c.cap ? capAt(c, lt) : -2;
   /* boxes behind the lines */
-  if (T.bg !== 'none') rows.forEach((r) => {
+  if (T.bg === 'block') {
+    const x = x0 - pad, y = y0 - pad * 0.35, w = x1 - x0 + pad * 2, hh = y1 - y0 + pad * 0.7, rr = (T.boxRound / 100) * (Math.min(w, hh) / 2);
+    g.save(); g.globalAlpha = T.boxOpacity * (name ? Math.min(1, prog * 3) : 1); g.fillStyle = T.bgColor; g.beginPath(); if (rr && g.roundRect) g.roundRect(x, y, w, hh, rr); else g.rect(x, y, w, hh); g.fill(); g.restore();
+  } else if (T.bg !== 'none') rows.forEach((r) => {
     let w = r.w; if (!r.str) return;
     if (name === 'typewriter') { const seen = clamp(Math.round(prog * lay.letters) - (r.glyphs[0] ? r.glyphs[0].k : 0), 0, r.glyphs.length); if (!seen) return; const q = r.glyphs[seen - 1]; w = q.x + q.w - r.x; }
     g.save(); g.globalAlpha = T.boxOpacity * (name && name !== 'typewriter' ? Math.min(1, prog * 3) : 1); g.fillStyle = T.bgColor;

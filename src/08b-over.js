@@ -32,13 +32,25 @@ const Over = {
   mask() { const c = this.sel(); return UI.panel === 'masks' && c && (c.masks || []).find((m) => m.id === Masks.sel) || null; },
 
   handles(c) {
-    const m = this.place(c), b = Space.box(c, this.lt(c)), at = (u, v) => M3.at(m, u, v), mu = (b[0] + b[2]) / 2, mv = (b[1] + b[3]) / 2, f = this.frame();
+    const m = this.place(c), b = Space.box(c, this.lt(c)).slice(), at = (u, v) => M3.at(m, u, v), mu = (b[0] + b[2]) / 2, mv = (b[1] + b[3]) / 2, f = this.frame();
+    /* a tiny layer still gets a box a finger can work with */
+    { const nw = at(b[0], b[1]), ne = at(b[2], b[1]), sw = at(b[0], b[3]), wd = Math.hypot(ne[0] - nw[0], ne[1] - nw[1]), hg = Math.hypot(sw[0] - nw[0], sw[1] - nw[1]), least = 66;
+      if (wd > 1 && wd < least) { const k = ((least / wd - 1) * (b[2] - b[0])) / 2; b[0] -= k; b[2] += k; } if (hg > 1 && hg < least) { const k = ((least / hg - 1) * (b[3] - b[1])) / 2; b[1] -= k; b[3] += k; } }
     const corner = { nw: at(b[0], b[1]), ne: at(b[2], b[1]), se: at(b[2], b[3]), sw: at(b[0], b[3]) }, side = { n: at(mu, b[1]), e: at(b[2], mv), s: at(mu, b[3]), w: at(b[0], mv) };
     const [W, H] = Space.frame(), pv = Space.pivot(c, this.lt(c)), sz = Space.size(c), mid = at(pv[0] / sz[0] + 0.5, pv[1] / sz[1] + 0.5), c0 = at(mu, mv);
     const up = [side.n[0] - c0[0], side.n[1] - c0[1]], L = Math.hypot(...up) || 1, inside = (p) => [clamp(p[0], 11, f.W - 11), clamp(p[1], 11, f.H - 11)];
     const turn = inside([side.n[0] + (up[0] / L) * 30, side.n[1] + (up[1] / L) * 30]);
     const wide = Math.hypot(corner.ne[0] - corner.nw[0], corner.ne[1] - corner.nw[1]), tall = Math.hypot(corner.sw[0] - corner.nw[0], corner.sw[1] - corner.nw[1]);
     return { corner, side, turn, mid, c0, wide, tall, inside };
+  },
+  /* an effect that sits somewhere in the frame: pairs of [across, down] controls that can be dragged on the picture */
+  points(f) { const has = new Set((FX[f.type] || { params: [] }).params.map((p) => p[0])); return [['x', 'y'], ['x0', 'y0'], ['x1', 'y1'], ['x2', 'y2'], ['x3', 'y3']].filter(([a, b]) => has.has(a) && has.has(b)); },
+  fxOpen() { const c = clipById(UI.sel), f = UI.panel === 'fx' && c && !Player.playing && Player.t >= c.start - 0.001 && Player.t < clipEnd(c) + 0.001 && c.fx.find((x) => x.id === UI.fxSel && x.on); return f && this.points(f).length ? { c, f, list: this.points(f) } : null; },
+  fxSpots(o) { const f = this.frame(), lt = this.lt(o.c); return o.list.map(([a, b]) => [f.x + valAt(o.c, `fx.${o.f.id}.${a}`, lt) * f.w, f.y + valAt(o.c, `fx.${o.f.id}.${b}`, lt) * f.h]); },
+  paintFx(g, o) {
+    const s = this.fxSpots(o);
+    if (s.length > 1) { g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 3.5; g.beginPath(); s.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); if (s.length > 2) g.closePath(); g.stroke(); g.strokeStyle = '#50c8ff'; g.lineWidth = 1.6; g.stroke(); }
+    for (const p of s) { const [x, y] = [clamp(p[0], 12, $('stage').clientWidth - 12), clamp(p[1], 12, $('stage').clientHeight - 12)]; g.beginPath(); g.arc(x, y, 12, 0, TAU); g.fillStyle = 'rgba(0,0,0,.35)'; g.fill(); g.lineWidth = 2.5; g.strokeStyle = '#50c8ff'; g.stroke(); g.beginPath(); g.arc(x, y, 3, 0, TAU); g.fillStyle = '#fff'; g.fill(); }
   },
   /* ----- drawing ----- */
   draw() {
@@ -59,8 +71,9 @@ const Over = {
     if (this.snap) { g.strokeStyle = '#ff4fa3'; g.lineWidth = 1.5; if (this.snap.x) line(f.x + f.w / 2, f.y, f.x + f.w / 2, f.y + f.h); if (this.snap.y) line(f.x, f.y + f.h / 2, f.x + f.w, f.y + f.h / 2); }
     if (Player.playing || !$('home').hidden) return;
     if (typeof Track !== 'undefined' && Track.paint(g, f)) return;
-    const c = this.sel();
+    const c = this.sel(), dots = this.fxOpen();
     if (this.pen) return this.paintPen(g);
+    if (dots) return this.paintFx(g, dots);
     if (!c || Player.bypass) return;
     const m = this.mask();
     if (m) return this.paintMask(g, c, m);
@@ -112,6 +125,14 @@ const Over = {
     if (Player.playing) return false;
     if (typeof Track !== 'undefined' && Track.down(e, p)) return true;
     if (this.pen) return this.penDown(e, p);
+    const dots = this.fxOpen();
+    if (dots) {
+      const s = this.fxSpots(dots), W = $('stage').clientWidth, H = $('stage').clientHeight; let i = -1, d = 34; s.forEach((q, j) => { const k = Math.hypot(p[0] - clamp(q[0], 12, W - 12), p[1] - clamp(q[1], 12, H - 12)); if (k < d) { d = k; i = j; } });
+      if (i < 0) return false;
+      const [a, b] = dots.list[i], lt = this.lt(dots.c), f = this.frame(), at = [s[i][0] - p[0], s[i][1] - p[1]], range = (k) => FX[dots.f.type].params.find((q) => q[0] === k);
+      this.drag(e, (v) => { for (const [k, u] of [[a, (v[0] + at[0] - f.x) / f.w], [b, (v[1] + at[1] - f.y) / f.h]]) setVal(dots.c, `fx.${dots.f.id}.${k}`, lt, clamp(u, range(k)[2], range(k)[3])); });
+      return true;
+    }
     const c = this.sel(); if (!c) return false;
     const m = this.mask();
     if (m) return this.pointsDown(e, p, c, m);

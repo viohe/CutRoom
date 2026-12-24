@@ -58,7 +58,7 @@ const Pool = {
       const v = it.v, lt = t - c.start;
       if (v.readyState < 2 || v.seeking) busy = true;
       if (v.readyState < 1) continue;
-      const want = clamp(srcTime(c, lt), 0, Math.max(0, assetOf(c).duration - 0.03));
+      const want = clamp(srcTime(c, playing ? lt : heldTime(c, lt)), 0, Math.max(0, assetOf(c).duration - 0.03));
       const rate = clamp(speedAt(c, lt), 0.1, 16);
       v._wanted = playing && !c.reverse;
       if (v._wanted) {
@@ -105,7 +105,7 @@ function previewSource(c) {
   if (!it) return null;
   const v = it.v, ready = v.readyState >= 2 && !v.seeking;
   /* the same stamp means the same picture, so it need not be sent to the GPU again */
-  const stamp = performance.now() - v._frameAt < 120 ? 'f' + v._frame : 't' + v.currentTime;
+  const stamp = c.hold && Player.playing ? 'h' + heldTime(c, Player.t - c.start).toFixed(3) : performance.now() - v._frameAt < 120 ? 'f' + v._frame : 't' + v.currentTime;
   return { key: 'vid:' + v._id, el: ready ? v : null, dynamic: true, stamp, w: v.videoWidth || a.width, h: v.videoHeight || a.height };
 }
 const even = (x) => Math.max(2, Math.round(x / 2) * 2);

@@ -60,18 +60,34 @@ const Layers = {
 
   /* ----- lining layers up in the frame ----- */
   bounds(c, t = Player.t) { const m = Space.project(c, t), b = Space.box(c, clamp(t - c.start, 0, c.dur)), p = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map((q) => M3.at(m, q[0], q[1])); return [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))]; },
-  shift(c, dx, dy) { const [W, H] = Space.frame(), lt = clamp(Player.t - c.start, 0, c.dur); if (dx) setVal(c, 'x', lt, valAt(c, 'x', lt) + dx / W); if (dy) setVal(c, 'y', lt, valAt(c, 'y', lt) + dy / H); },
+  /* move a layer until `miss` says nothing is missing: [dx, dy] in frame pixels. It measures how the picture
+     answers, so it is right for followers, tilted leaders and anything a camera looks at. */
+  settle(c, miss) {
+    const lt = clamp(Player.t - c.start, 0, c.dur), set = (x, y) => { setVal(c, 'x', lt, x); setVal(c, 'y', lt, y); }, mid = () => { const q = this.bounds(c); return [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2]; };
+    for (let i = 0; i < 5; i++) {
+      const [dx, dy] = miss(this.bounds(c)), x = valAt(c, 'x', lt), y = valAt(c, 'y', lt), e = 0.01;
+      if (Math.abs(dx) < 0.02 && Math.abs(dy) < 0.02) return;
+      const o = mid(); set(x + e, y); const px = mid(); set(x, y + e); const py = mid();
+      const a = (px[0] - o[0]) / e, b = (py[0] - o[0]) / e, d = (px[1] - o[1]) / e, f = (py[1] - o[1]) / e, det = a * f - b * d;
+      if (Math.abs(det) < 1e-6) return set(x, y);
+      set(x + (dx * f - dy * b) / det, y + (dy * a - dx * d) / det);
+    }
+  },
+  /* leaders first, so a follower is placed after its leader has finished moving */
+  inOrder(list) { const deep = (c, n = 0) => { const q = c.parent && clipById(c.parent); return q && n < 12 ? deep(q, n + 1) : n; }; return list.slice().sort((a, b) => deep(a) - deep(b)); },
   /* the layers an align button means: everything picked, or the selected one */
   chosen() { const ids = UI.many && UI.many.size ? [...UI.many] : UI.sel ? [UI.sel] : []; return ids.map(clipById).filter((c) => c && isVisual(c) && c.type !== 'adjust' && Player.t >= c.start - 1e-3 && Player.t <= clipEnd(c) + 1e-3); },
   align(ax, where, toFrame) {
     const list = this.chosen(); if (!list.length) return UI.toast('Move the white line over the layer first');
     const [W, H] = Space.frame(), B = list.map((c) => this.bounds(c)), all = toFrame || list.length < 2 ? [0, 0, W, H] : [Math.min(...B.map((q) => q[0])), Math.min(...B.map((q) => q[1])), Math.max(...B.map((q) => q[2])), Math.max(...B.map((q) => q[3]))];
-    edit(() => list.forEach((c, i) => { const q = B[i], lo = ax === 'x' ? 0 : 1, d = where === 0 ? all[lo] - q[lo] : where === 2 ? all[lo + 2] - q[lo + 2] : (all[lo] + all[lo + 2]) / 2 - (q[lo] + q[lo + 2]) / 2; this.shift(c, ax === 'x' ? d : 0, ax === 'y' ? d : 0); }));
+    const lo = ax === 'x' ? 0 : 1, mid = new Map(list.map((c, i) => [c, (B[i][1 - lo] + B[i][3 - lo]) / 2]));
+    edit(() => this.inOrder(list).forEach((c) => this.settle(c, (q) => { const d = where === 0 ? all[lo] - q[lo] : where === 2 ? all[lo + 2] - q[lo + 2] : (all[lo] + all[lo + 2]) / 2 - (q[lo] + q[lo + 2]) / 2, e = mid.get(c) - (q[1 - lo] + q[3 - lo]) / 2; return ax === 'x' ? [d, e] : [e, d]; })));
   },
   spread(ax) {
     const list = this.chosen(); if (list.length < 3) return UI.toast('Pick three or more layers with Select first');
     const lo = ax === 'x' ? 0 : 1, B = new Map(list.map((c) => [c, this.bounds(c)])), mid = (c) => (B.get(c)[lo] + B.get(c)[lo + 2]) / 2, row = list.slice().sort((a, b) => mid(a) - mid(b)), a = mid(row[0]), z = mid(row[row.length - 1]);
-    edit(() => row.forEach((c, i) => { const d = lerp(a, z, i / (row.length - 1)) - mid(c); this.shift(c, ax === 'x' ? d : 0, ax === 'y' ? d : 0); }));
+    const to = new Map(row.map((c, i) => [c, lerp(a, z, i / (row.length - 1))])), off = new Map(row.map((c) => [c, (B.get(c)[1 - lo] + B.get(c)[3 - lo]) / 2]));
+    edit(() => this.inOrder(row).forEach((c) => this.settle(c, (q) => { const d = to.get(c) - (q[lo] + q[lo + 2]) / 2, e = off.get(c) - (q[1 - lo] + q[3 - lo]) / 2; return ax === 'x' ? [d, e] : [e, d]; })));
   },
   alignPanel(b) {
     const n = this.chosen().length, many = n > 1, key = (ic, label, fn) => h('button', { class: 'big', onclick: fn }, icon(ic), h('span', null, label));

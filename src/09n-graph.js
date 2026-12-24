@@ -55,7 +55,7 @@ const Graph = {
   lt: (c) => clamp(Player.t - c.start, 0, c.dur),
   go(c, path, i) { const keys = c.kf[path]; this.key = clamp(i, 0, keys.length - 1); Player.seek(c.start + clamp(keys[this.key].t, 0, c.dur - 0.001)); UI.renderPanel(); },
   chart(c, path) {
-    const outline = path.endsWith('.pts'), keys = c.kf[path], vw = Math.max(280, ($('sheetBody').clientWidth || 360) - 24), W = vw, H = 190, L = 14, R = 14, T = 18, B = 22, dpr = Math.min(3, window.devicePixelRatio || 1);
+    const outline = path.endsWith('.pts'), keys = c.kf[path], vw = Math.max(260, ($('sheetBody').clientWidth || 390) - 56), W = vw, H = 190, L = 14, R = 14, T = 18, B = 22, dpr = Math.min(3, window.devicePixelRatio || 1);
     const cv = h('canvas', { class: 'graph keys', width: Math.round(W * dpr), height: Math.round(H * dpr), style: `width:${W}px;height:${H}px`, 'aria-label': 'Animation graph. Drag a dot to change when and how much.' });
     const span = () => { if (outline) return [0, 1]; const v = []; for (let i = 0; i <= 80; i++) v.push(valAt(c, path, (i / 80) * c.dur)); for (const k of keys) v.push(k.v); let a = Math.min(...v), z = Math.max(...v); const pad = Math.max((z - a) * 0.18, (propRange(c, path)[1] - propRange(c, path)[0]) * 0.004, 1e-3); return [a - pad, z + pad]; };
     let [a, z] = span();

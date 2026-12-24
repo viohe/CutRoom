@@ -302,7 +302,7 @@ async function main() {
   Saver.hold = false;
   UI.busy(null);
   UI.refresh();
-  Learn.load(); Account.init(); Site.watch();
+  Learn.load(); Presets.load(); Account.init(); Site.watch();
   Splash.done();
   if (document.fonts) document.fonts.addEventListener('loadingdone', () => Fonts.redraw());
   for (const type of ['touchend', 'click']) document.addEventListener(type, () => Loader.wake(), { capture: true, passive: true });

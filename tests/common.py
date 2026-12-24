@@ -52,3 +52,22 @@ async def seed(page):
     await page.evaluate(SEED)
     await page.wait_for_function("document.getElementById('busy').hidden && P.clips.length>=5", timeout=60000)
     await page.evaluate("hist.undo.length=0; UI.refresh()")
+
+# ----- fingers: real touch events, as the phone sends them
+async def finger(page, pts, hold=0, steps=8):
+    """drag one finger through the points"""
+    cdp = getattr(page, '_cdp', None) or await page.context.new_cdp_session(page); page._cdp = cdp
+    t = lambda x, y: [{'x': x, 'y': y, 'id': 1}]
+    await cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': t(*pts[0])})
+    if hold: await page.wait_for_timeout(hold)
+    for a, b in zip(pts, pts[1:]):
+        for i in range(1, steps + 1):
+            await cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': t(a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps)}); await page.wait_for_timeout(8)
+    await cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); await page.wait_for_timeout(80)
+async def two(page, a0, b0, a1, b1, steps=8):
+    """move two fingers at once"""
+    cdp = getattr(page, '_cdp', None) or await page.context.new_cdp_session(page); page._cdp = cdp
+    at = lambda i: [{'x': a0[0] + (a1[0] - a0[0]) * i / steps, 'y': a0[1] + (a1[1] - a0[1]) * i / steps, 'id': 1}, {'x': b0[0] + (b1[0] - b0[0]) * i / steps, 'y': b0[1] + (b1[1] - b0[1]) * i / steps, 'id': 2}]
+    await cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': at(0)[:1]}); await cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': at(0)})
+    for i in range(1, steps + 1): await cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': at(i)}); await page.wait_for_timeout(8)
+    await cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); await page.wait_for_timeout(80)

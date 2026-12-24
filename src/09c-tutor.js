@@ -88,6 +88,16 @@ const Tutor = {
     }
     return null;
   },
+  /* the control may be under another tab of the open panel: look through them, then show the way there */
+  async findTab(there, run) {
+    const tabs = () => { const bar = $('sheetBody').querySelector('.tabs'); return bar && !bar.hidden ? [...bar.children] : []; };
+    if ($('sheet').hidden || there() || !tabs().length) return;
+    const was = tabs().findIndex((b) => b.classList.contains('on')), n = tabs().length; let hit = -1;
+    for (let i = 0; i < n && hit < 0; i++) if (i !== was && tabs()[i]) { tabs()[i].click(); if (there()) hit = i; }
+    if (was >= 0 && tabs()[was]) tabs()[was].click();
+    if (hit < 0) return;
+    await this.show(tabs()[hit], `It’s under ${tabs()[hit].textContent}.`, run); await this.press(tabs()[hit], run);
+  },
   /* scroll only the lists the control is inside, never the app itself */
   reveal(el) {
     for (let box = el.parentElement; box && box.id !== 'app'; box = box.parentElement) {
@@ -214,6 +224,8 @@ const Tutor = {
         const def = Object.values(FX).find((d) => d.name.toLowerCase() === String(s.label).toLowerCase());
         if (def) { const tab = this.find(def.cat); if (tab) { await this.show(tab, `It lives under ${def.cat}.`, run); await this.press(tab, run); } }
       }
+      if (UI.panel !== 'fx') await this.findTab(() => this.find(s.label), run);
+      if (run !== this.run) return;
       const el = this.find(s.label);
       if (s.do === 'point') return this.show(el, say || String(s.label), run);
       const mine = el && el.closest('.plist') ? true : this.YOURS.test(String(s.label));
@@ -224,7 +236,10 @@ const Tutor = {
       await this.press(el, run);
     } else if (s.do === 'slider') {
       const want = String(s.label || '').toLowerCase();
-      const row = [...$('sheetBody').querySelectorAll('.row')].find((r) => r.querySelector('label') && r.querySelector('label').textContent.trim().toLowerCase() === want && r.querySelector('input[type=range]'));
+      const look = () => [...$('sheetBody').querySelectorAll('.row')].find((r) => r.querySelector('label') && r.querySelector('label').textContent.trim().toLowerCase() === want && r.querySelector('input[type=range]'));
+      if (UI.panel !== 'fx') await this.findTab(look, run);
+      if (run !== this.run) return;
+      const row = look();
       await this.show(row, say || `Drag ${s.label} to set it.`, run);
       if (run !== this.run) return;
       const input = row.querySelector('input[type=range]');

@@ -54,6 +54,7 @@ const ICONS = {
   solo: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4', unlock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.500-2', end: 'M18 5v14M5 5l10 7-10 7z',
   alL: 'M4 3v18M8 6h12v4H8zM8 14h7v4H8z', alC: 'M12 3v18M5 6h14v4H5zM8 14h8v4H8z', alR: 'M20 3v18M4 6h12v4H4zM9 14h7v4H9z', alT: 'M3 4h18M6 8h4v12H6zM14 8h4v7h-4z', alM: 'M3 12h18M6 5h4v14H6zM14 8h4v8h-4z', alB: 'M3 20h18M6 4h4v12H6zM14 9h4v7h-4z',
   graph: 'M4 20V4M4 20h16M5 17c6 0 5-10 14-11', mask: 'M4 4h16v16H4zM17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0z', swap: 'M4 8h13l-4-4M20 16H7l4 4', brush: 'M14 4l6 6-8 8-6-6zM6 12l-3 9 9-3', pick: 'M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6M9 12l2 2 4-4', view: 'M3 5h18v12H3zM8 21h8M12 17v4',
+  align: 'M12 3v18M5 6h14v4H5zM8 14h8v4H8z', down: 'M6 9l6 6 6-6', heart: 'M12 20s-7.500-4.600-7.500-10A4.300 4.300 0 0 1 12 7.300 4.300 4.300 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z', repost: 'M4 12V9a3 3 0 0 1 3-3h11M15 3l3 3-3 3M20 12v3a3 3 0 0 1-3 3H6M9 21l-3-3 3-3', bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4', save: 'M6 4h12v17l-6-4.500L6 21z', group: 'M12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM2 20a7 7 0 0 1 14 0M15 5.500a3 3 0 0 1 0 5M18 14a7 7 0 0 1 4 6', image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15.500 9.500h.01', star: 'M12 3.500l2.600 5.400 5.900.800-4.300 4.100 1 5.900L12 16.900l-5.200 2.800 1-5.900L3.500 9.700l5.900-.800z', gear: 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100', flag: 'M6 21V4h12l-3 4 3 4H6', block: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM5.700 5.700l12.600 12.600', trophy: 'M7 4h10v5a5 5 0 0 1-10 0zM7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3M12 14v4M8 21h8M9.500 18h5', compass: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM15.500 8.500l-2 5-5 2 2-5z', inbox: 'M4 5h16v11h-5l-3 3.500L9 16H4z',
   help: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 .900-1 1.700M12 17h.01'
 };
 function icon(name, filled) {
@@ -131,6 +132,8 @@ function integrate(c, a, b) {
 const srcOffset = (c, t) => (t >= 0 ? integrate(c, 0, t) : -integrate(c, t, 0));
 const srcLen = (c) => srcOffset(c, c.dur);
 const srcTime = (c, t) => (c.reverse ? c.srcIn + srcLen(c) - srcOffset(c, t) : c.srcIn + srcOffset(c, t));
+/* choppy, stop-motion movement: the clip only moves on `hold` times a second */
+const heldTime = (c, lt) => (c.hold ? Math.floor(lt * c.hold + 1e-4) / c.hold : lt);
 const hasSource = (c) => { const a = assetOf(c); return !!a && a.kind !== 'image'; };
 function sourceFits(c) {
   if (!hasSource(c)) return true;

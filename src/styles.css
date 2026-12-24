@@ -548,3 +548,17 @@ canvas.graph.keys{max-width:none;height:auto;background:#101013;border:0;border-
 #tc{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-start;gap:3px;background:none;border:0;box-shadow:none;padding:0 4px;min-height:40px;min-width:62px;justify-content:center;font:600 13.5px/1 var(--mono);color:var(--text)}
 #tc span{font-size:10.5px;color:var(--muted);font-weight:500}
 .transport{gap:5px}button.icon.step{width:34px;height:34px;color:#d5d5db}
+
+/* even choices */
+.chips{display:grid;gap:7px}.card .chips>button{min-width:0;padding:6px 6px;overflow-wrap:anywhere;line-height:1.15}
+.findrow{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:12px;padding:0 12px;margin:0 0 10px;color:var(--muted)}.findrow svg{width:18px;height:18px;flex:none}
+input.find{flex:1;min-width:0;background:none;border:0;border-radius:0;padding:0;height:42px;min-height:42px;font-size:16px;color:var(--text);-webkit-appearance:none;appearance:none}
+input.find::-webkit-search-cancel-button{-webkit-appearance:none;width:18px;height:18px;background:linear-gradient(45deg,transparent 46%,var(--muted) 46% 54%,transparent 54%),linear-gradient(-45deg,transparent 46%,var(--muted) 46% 54%,transparent 54%)}
+.tilebox{margin:0 0 12px}.fxcard>div:first-child{display:flex;align-items:center;gap:7px}.fxcard.off{opacity:.55}
+button.fxname{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none!important;border:0;box-shadow:none;padding:0;min-height:40px;text-align:left}button.fxname svg{width:16px;height:16px;color:var(--muted);flex:none}button.fxname b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fxcard .mini{min-height:0}.mini.danger{color:var(--danger)}
+.fxcard{display:flex;flex-direction:column;gap:6px}.fxcard>*{margin-block:0!important}
+.fonts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}.fonts button{height:54px;font-size:19px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 8px}
+label.swatch{flex:1 1 auto;gap:10px!important}
+/* messages sit just under the picture's top edge, away from the controls being used */
+#toast{top:calc(env(safe-area-inset-top,0px) + 60px);bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);border-radius:999px;padding:10px 18px;background:rgba(246,246,248,.96);font-size:13.5px}

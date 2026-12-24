@@ -352,7 +352,7 @@ const Exporter = {
           const it = Pool.acquire(c, used, true);
           if (!it) throw new Error(`The file behind “${assetOf(c).name}” is missing. Add it again, then export.`);
           await waitMeta(it.v);
-          await exactSeek(it.v, clamp(srcTime(c, t - c.start) + 0.001, 0, Math.max(0, assetOf(c).duration - 0.01)), assetOf(c).name);
+          await exactSeek(it.v, clamp(srcTime(c, heldTime(c, t - c.start)) + 0.001, 0, Math.max(0, assetOf(c).duration - 0.01)), assetOf(c).name);
           els.set(c.id, it.v);
         }
         r.render(t, source);
@@ -387,7 +387,7 @@ const Exporter = {
       const big = Math.max(...P.clips.filter((c) => assetOf(c) && assetOf(c).height).map((c) => Math.min(assetOf(c).width, assetOf(c).height)), 1080), [w, hh] = exportSize(clamp(big, 1080, 2160)); r.size(w, hh);
       await Promise.race([Fonts.need(Fonts.used()).then(() => document.fonts && document.fonts.ready), sleep(4000)]);
       const used = new Set(), at = clamp(t, 0, Math.max(0, projectDuration() - 0.5 / P.fps));
-      for (const c of Pool.videoClipsAt(at)) { const it = Pool.acquire(c, used, true); if (!it) continue; await waitMeta(it.v); await exactSeek(it.v, clamp(srcTime(c, at - c.start) + 0.001, 0, Math.max(0, assetOf(c).duration - 0.01)), assetOf(c).name); els.set(c.id, it.v); }
+      for (const c of Pool.videoClipsAt(at)) { const it = Pool.acquire(c, used, true); if (!it) continue; await waitMeta(it.v); await exactSeek(it.v, clamp(srcTime(c, heldTime(c, at - c.start)) + 0.001, 0, Math.max(0, assetOf(c).duration - 0.01)), assetOf(c).name); els.set(c.id, it.v); }
       r.render(at, (c) => { const a = assetOf(c); if (a && a.kind === 'video') { const v = els.get(c.id); return v ? { key: 'vid:' + v._id, el: v, dynamic: true, w: v.videoWidth, h: v.videoHeight } : null; } return previewSource(c); });
       return await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('That frame couldn’t be saved'))), 'image/png'));
     } finally { this.encoding = false; Player.dirty = true; Pool.trim(); const lose = r.gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); }

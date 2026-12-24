@@ -181,21 +181,23 @@ void main(){
 /* Draws one layer flat, turned or in perspective. u_inv takes a screen pixel back to a place on the
    layer; several of them, a moment apart, make motion blur. Shrunk pictures are read at several
    points per pixel, so small overlays of 4K footage stay clean. */
+/* what fills the space past the sides of a photo or video that has been moved, turned or shrunk */
+const EDGES = ['', 'mirror', 'repeat'];
 const LAYER_FS = `#version 300 es
 precision highp float;
 in vec2 v_uv; out vec4 o;
 uniform sampler2D u_tex, u_mask; uniform vec2 u_res, u_tsize; uniform mat3 u_inv[16]; uniform vec3 u_fw[16];
-uniform float u_opacity, u_flip, u_masked; uniform int u_n;
+uniform float u_opacity, u_flip, u_masked, u_edge; uniform int u_n;
 vec4 one(int i){
  vec3 q=u_inv[i]*vec3(v_uv*u_res,1.0); vec2 uv=q.xy/q.z;
  vec2 dx=dFdx(uv), dy=dFdy(uv), w=max(abs(dx)+abs(dy),vec2(1e-7));
  if(dot(u_fw[i],vec3(uv,1.0))<=0.02) return vec4(0.);
- vec2 e=min(uv,1.0-uv)/w; float a=clamp(min(e.x,e.y)+0.5,0.,1.);
+ vec2 e=min(uv,1.0-uv)/w; float a=u_edge>0.5?1.0:clamp(min(e.x,e.y)+0.5,0.,1.);
  if(a<=0.0) return vec4(0.);
  float fp=max(length(dx*u_tsize),length(dy*u_tsize)); int n=int(clamp(ceil(fp*0.55),1.0,4.0));
  vec4 s=vec4(0.); float m=0.0;
  for(int y=0;y<n;y++) for(int x=0;x<n;x++){
-  vec2 u=clamp(uv+dx*((float(x)+0.5)/float(n)-0.5)+dy*((float(y)+0.5)/float(n)-0.5),0.,1.);
+  vec2 u=uv+dx*((float(x)+0.5)/float(n)-0.5)+dy*((float(y)+0.5)/float(n)-0.5); u=u_edge>1.5?fract(u):u_edge>0.5?abs(mod(u-1.0,2.0)-1.0):clamp(u,0.,1.);
   float k=u_masked>0.5?textureLod(u_mask,u,0.0).a:1.0;
   if(u_flip>0.5) u.x=1.0-u.x;
   s+=textureLod(u_tex,u,0.0)*k;
@@ -270,7 +272,7 @@ class Renderer {
   constructor(canvas) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: true });
     if (!gl) throw new Error('This browser does not support WebGL 2');
-    this.gl = gl; this.canvas = canvas; this.progs = new Map(); this.texs = new Map(); this.fbos = new Map(); this.texts = new Map(); this.sheets = new Map(); this.w = 0; this.h = 0;
+    this.gl = gl; this.canvas = canvas; this.progs = new Map(); this.texs = new Map(); this.fbos = new Map(); this.texts = new Map(); this.sheets = new Map(); this.echoes = new Map(); this.w = 0; this.h = 0;
     this.setup();
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
     canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.texs.clear(); this.fbos.clear(); this.sheets.clear(); this.texts.clear(); this.w = 0; this.setup(); if (this === Player.r) Player.reinit(); });
@@ -414,14 +416,24 @@ class Renderer {
         const uni = { u_tex: { tex: cur.tex }, u_res: [this.w, this.h], u_time: t, u_pass: pass, 'u_p[0]': { arr }, u_col: hexRgb(f.color || '#ffffff') };
         if (f.type === 'curves') uni.u_curve = { tex: this.curveTex(f).tex };
         if (f.type === 'lut') { const l = this.lutTex(f.lut); if (!l) continue; uni.u_lut = { tex: l.tex }; uni.u_n = l.n; }
+        /* trails: this effect also sees its own last picture */
+        let keep = null;
+        if (def.feedback) {
+          const key = `echo:${clip.id}:${f.id}`, last = this.echoes.get(key), gap = last === undefined ? 1 : t - last, had = this.fbos.has(key);
+          for (const [k, q] of this.echoes) if (k !== key && Math.abs(q - t) > 1) { const o = this.fbos.get(k); if (o) { this.gl.deleteTexture(o.tex); this.gl.deleteFramebuffer(o.fb); this.fbos.delete(k); } this.echoes.delete(k); }
+          keep = this.fbo(key); if (!had || gap < -1e-4 || gap > 0.3) this.clear(key, 0);
+          this.echoes.set(key, t); uni.u_prev = { tex: keep.tex }; uni.u_dt = clamp(gap, 0, 0.3);
+        }
         const target = this.fbo(slot + (flip ^= 1));
         this.draw(prog, target, uni);
+        if (keep) this.draw(this.prog('copy', COPY_FS), keep, { u_tex: { tex: target.tex }, u_flip: 0, u_opacity: 1 });
         cur = target;
       }
     }
     return cur;
   }
   clipLayer(clip, t, getSource, slot, deep = 0) {
+    if (clip.hold) t = clip.start + heldTime(clip, t - clip.start);
     const W = this.w, H = this.h, lt = t - clip.start;
     const base = this.clear(slot, 0);
     const an = animState(clip, lt);
@@ -457,7 +469,7 @@ class Renderer {
     }
     let layer = this.draw(this.prog('layer', LAYER_FS), base, {
       u_tex: { tex }, u_mask: { tex: mask || tex }, u_masked: mask ? 1 : 0, u_res: [W, H], u_tsize: dots, 'u_inv[0]': { m3: at.inv }, 'u_fw[0]': { v3: at.fw }, u_n: { i: at.n },
-      u_opacity: clamp(liveAt(clip, 'opacity', lt) * an.o, 0, 1), u_flip: clip.flip ? 1 : 0
+      u_opacity: clamp(liveAt(clip, 'opacity', lt) * an.o, 0, 1), u_flip: clip.flip ? 1 : 0, u_edge: clip.type === 'media' ? EDGES.indexOf(clip.edge || '') : 0
     });
     layer = this.applyFx(layer, clip, lt, t, slot + '_fx');
     const by = clip.matte && deep < 2 && Space.part(clip.matte.id, t);

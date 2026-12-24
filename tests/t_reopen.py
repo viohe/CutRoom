@@ -41,7 +41,7 @@ async def main():
         # videos blocked until a touch (Low Power Mode / in-app browser)
         ctx, page, E = await project()
         await page.add_init_script("const pl=HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play=function(){ if(!navigator.userActivation.isActive) return Promise.reject(new DOMException('no','NotAllowedError')); return pl.call(this)};")
-        await page.reload(); await ready(page); await page.tap('#tc'); await page.wait_for_timeout(500); await page.tap('#tc'); await page.wait_for_timeout(1500)
+        await page.reload(); await ready(page); await page.tap('#ruler'); await page.wait_for_timeout(500); await page.tap('#ruler'); await page.wait_for_timeout(1500)
         dbg = await E("Pool.items.map(i=>[i.unlocked,i.v.readyState,i.v.paused])"); check('a touch wakes the videos', await E("Pool.items.length>0 && Pool.items.every(i=>i.unlocked)") and await E(LIT)>0, (dbg, await E(LIT)))
         # a load that killed the page last time
         await E("localStorage.setItem('cutroom-loading', P.id)"); await page.reload(); await page.wait_for_selector('#modalBody button >> text=Start a new project')
