@@ -146,7 +146,7 @@ async function keepMedia(meta, blob) {
     return true;
   } catch (e) {
     meta.unsaved = true;
-    Saver.media = `${e.name === 'QuotaExceededError' ? 'Not enough space to keep' : 'Couldn’t store'} “${meta.name}”. It works now but will be missing after you close Cutroom.`;
+    Saver.media = `${e.name === 'QuotaExceededError' ? 'Not enough space to keep' : 'Couldn’t store'} “${meta.name}”. It works now but will be missing after you close CutRoom.`;
     UI.saveState();
     return false;
   }

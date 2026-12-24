@@ -1,3 +1,4 @@
+<div id="splash" role="status" aria-label="Opening CutRoom"><div class="sin"><div class="scr">@LOGO@</div><div class="word"><b>C</b><b>u</b><b>t</b><b>R</b><b>o</b><b>o</b><b>m</b></div><div class="sbar"><i></i></div></div></div>
 <div id="app">
   <header class="top gut">
     <button id="btnHome" class="icon" aria-label="Home"></button>
@@ -5,7 +6,7 @@
     <button id="btnUndo" class="icon" aria-label="Undo"></button>
     <button id="btnRedo" class="icon" aria-label="Redo"></button>
     <button id="btnAspect" class="chip" aria-label="Video shape"></button>
-    <button id="btnHelp" class="chip" aria-label="Ask for help">Ask AI</button>
+    <button id="btnHelp" class="icon" aria-label="Ask AI"></button>
     <button id="btnExport" class="primary">Export</button>
   </header>
   <main class="stage" id="stage">
@@ -35,14 +36,20 @@
     </section>
   </div>
   <section id="home" hidden>
-    <header class="gut"><h1>Cutroom</h1></header>
+    <header class="gut" id="homeLogo"></header>
     <div id="homeBody" class="gut"></div>
-    <nav id="homeTabs" class="gut"><button id="tabEdit"></button><button id="tabProjects"></button><button id="tabAsk"></button></nav>
+    <nav id="homeTabs" class="gut"></nav>
   </section>
   <section class="modal" id="modal" hidden>
     <header class="gut"><h2 id="modalTitle"></h2><button id="modalClose">Close</button></header>
     <div class="body gut" id="modalBody"></div>
   </section>
+  <section id="ai" aria-label="CutRoom AI" hidden>
+    <header class="gut"><button id="aiMenu" class="round" aria-label="Chats"></button><b>CutRoom AI</b><button id="aiNew" class="round" aria-label="New chat"></button><button id="aiBack" class="round" aria-label="Close AI"></button></header>
+    <div id="aiBody" class="gut"><div id="aiHello"></div><div id="aiLog" class="chat" aria-live="polite"></div></div>
+    <div class="askrow gut"><div class="askpill"><button id="aiPlus" class="round" aria-label="Pick a topic"></button><textarea id="askBox" rows="1" placeholder="Ask CutRoom AI" aria-label="Your question"></textarea><button id="aiSend" class="round primary" aria-label="Ask"></button></div></div>
+  </section>
+  <section id="auth" aria-label="Account" hidden></section>
   <div id="busy" hidden></div>
   <div id="toast" role="status" hidden></div>
   <input type="file" id="fileMedia" accept="video/*,image/*" multiple class="offscreen" tabindex="-1" aria-hidden="true">

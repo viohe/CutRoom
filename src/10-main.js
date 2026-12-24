@@ -22,7 +22,7 @@ const Projects = {
       if (tex) { Player.r.gl.deleteTexture(tex.tex); Player.r.texs.delete('img:' + id); }
     }
     hist.undo.length = 0; hist.redo.length = 0; live = null;
-    Player.t = 0; UI.sel = null; MONT.skip.clear(); UI.closePanel();
+    Player.t = 0; UI.sel = null; UI.closePanel();
     Saver.media = ''; UI.saveState();
   },
   /* make sure the current project is written before leaving it */
@@ -63,7 +63,6 @@ const Projects = {
     await cleanupStorage();
   }
 };
-const startEmpty = () => Projects.fresh();
 /* remove stored files that no saved project mentions any more */
 async function cleanupStorage() {
   if (Saver.off) return;
@@ -78,7 +77,7 @@ async function cleanupStorage() {
 async function saveFile(blob, filename) {
   const downloads = Downloads && await Downloads;
   if (downloads) return downloads.save({ filename, data: blob });
-  if (window.claude) throw new Error('Saving isn’t available in this view. Open your Cutroom link in Safari, signed in to Claude.');
+  if (window.claude) throw new Error('Saving isn’t available in this view. Open your CutRoom link in Safari, signed in to Claude.');
   const a = h('a', { href: URL.createObjectURL(blob), download: filename });
   document.body.append(a); a.click(); a.remove();
   return { status: 'saved' };
@@ -93,10 +92,10 @@ const Modals = {
     const body = $('modalBody');
     body.replaceChildren(); body.scrollTop = 0;
     build(body);
+    tidy(body);
   },
   close() {
     if (Exporter.running) Exporter.cancel();
-    if (Help.ctl) Help.ctl.abort();
     $('modal').hidden = true;
     $('modalBody').replaceChildren();
     Player.dirty = true;
@@ -104,23 +103,15 @@ const Modals = {
   project() {
     this.open('Project', (b) => {
       const again = () => this.project();
-      const saved = h('div', { class: 'plist' });
-      this.fillProjects(saved);
       const name = h('input', { type: 'text', 'aria-label': 'Project name' });
       name.value = P.name;
       name.addEventListener('change', () => { edit(() => { P.name = name.value.trim() || 'My edit'; }); });
       b.append(heading('Name'), name,
         heading('Shape'), chips([['9:16', '9:16 Shorts, Reels'], ['16:9', '16:9 YouTube'], ['1:1', '1:1 Square'], ['4:5', '4:5 Feed']], P.aspect, (v) => { edit(() => { P.aspect = v; }); again(); }),
         heading('Frame rate'), chips([[30, '30 fps'], [60, '60 fps']], P.fps, (v) => { edit(() => { P.fps = v; }); again(); }),
-        heading('Timeline'), line(btn('Magnetic main track', () => { edit(() => { P.ripple = !P.ripple; packMain(); }); again(); }, P.ripple ? 'on' : '')),
+        heading('Timeline'), line(btn(P.ripple ? 'Magnetic main track: on' : 'Magnetic main track: off', () => { edit(() => { P.ripple = !P.ripple; packMain(); }); again(); }, P.ripple ? 'on' : '')),
         note('When on, clips on the main track close up gaps on their own.'),
-        heading('How to edit'),
-        note('Tap a clip to select it, then use the bar at the bottom. Drag the yellow handles to trim. Hold a clip, then drag to move it. Swipe the timeline to scrub and pinch it to zoom. Drag the preview to move the selected picture.'),
-        heading('Projects'), line(btn('New project', () => { this.close(); Projects.fresh(); })),
-        saved,
-        heading('No sound?'), this.soundTest(),
-        heading('Something broken?'), this.problemReport(),
-        note('Your project and clips are saved in this browser on this phone only. iOS can clear that storage, so export the videos you want to keep.'),
+        heading('Projects'), line(btn('New project', () => { this.close(); Projects.fresh(); }), btn('All projects', () => { this.close(); Home.shelf = 'projects'; Home.show('library'); })),
         h('claude-share'));
     });
   },
@@ -144,23 +135,6 @@ const Modals = {
       box.value = Loader.report(); box.hidden = false;
       try { await navigator.clipboard.writeText(box.value); UI.toast('Copied. Paste it to Claude.'); } catch (e) { box.select(); UI.toast('Press and hold the text to copy it'); }
     })), box);
-  },
-  async fillProjects(box) {
-    let list = [];
-    try { list = (await Projects.list()).filter((x) => x.p.id !== P.id); }
-    catch (e) { return box.replaceChildren(note('Earlier projects can’t be read right now.')); }
-    if (!list.length) return box.replaceChildren(note('Earlier projects will be listed here.'));
-    box.replaceChildren(...list.map(({ key, p }) => {
-      const dur = p.clips.reduce((m, c) => Math.max(m, clipEnd(c)), 0);
-      let armed = false;
-      const del = btn('Delete', async () => {
-        if (!armed) { armed = true; del.textContent = 'Tap to confirm'; del.classList.add('danger'); return; }
-        await Projects.remove(key); this.fillProjects(box);
-      });
-      return h('div', { class: 'proj' },
-        h('div', null, h('b', null, p.name), h('small', null, `${new Date(p.updated || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${fmtTime(dur)} · ${p.clips.length} ${p.clips.length === 1 ? 'clip' : 'clips'}`)),
-        btn('Open', () => { this.close(); Projects.open(key); }), del);
-    }));
   },
   export() {
     if (!projectDuration()) return UI.toast('Add something to the timeline first');
@@ -258,7 +232,7 @@ async function loadProject(p) {
 }
 /* a question that must be answered before anything else happens */
 function startChoice(title, text, choices) {
-  UI.busy(null);
+  UI.busy(null); Splash.done();
   return new Promise((res) => {
     Modals.open(title, (b) => b.append(note(text), line(...choices.map(([label, value, cls]) => btn(label, () => { Modals.close(); res(value); }, cls)))));
     $('modalClose').hidden = true;
@@ -270,7 +244,7 @@ async function openStorage() {
   try { keys = await Store.keys('kv'); }
   catch (e) {
     /* We can't tell what is stored, so nothing may be written. */
-    await startChoice('Can’t reach your projects', 'Cutroom could not read its storage on this phone. Your saved work has not been touched. Trying again usually fixes it.',
+    await startChoice('Can’t reach your projects', 'CutRoom could not read its storage on this phone. Your saved work has not been touched. Trying again usually fixes it.',
       [['Try again', 'retry', 'primary'], ['Use without saving', 'skip']]).then((v) => { if (v === 'retry') { location.reload(); return new Promise(() => {}); } return v; });
     Saver.disable('nostore');
     return;
@@ -308,17 +282,19 @@ async function openStorage() {
 
 async function main() {
   if (window.claude && window.claude.use) Downloads = window.claude.use('downloads').catch(() => null);
-  UI.busy('Opening');
-  try { Player.init($('view')); } catch (e) { UI.busy(e.message + '. Open this page in Safari on iOS 16 or later.'); return; }
+  try { Player.init($('view')); } catch (e) { Splash.done(); UI.busy(e.message + '. Open this page in Safari on iOS 16 or later.'); return; }
   UI.init();
   P = newProject();
   /* only the newest open copy may save, so two tabs can't overwrite each other */
   if (navigator.locks) navigator.locks.request('cutroom-editor', { steal: true }, () => new Promise(() => {})).catch(() => Saver.disable('tab'));
   Saver.hold = true;
   await openStorage();
+  await Account.load();
   Saver.hold = false;
   UI.busy(null);
   UI.refresh();
+  Account.init();
+  Splash.done();
   if (document.fonts) {
     const redraw = () => { if (Player.r) { Player.r.texts.forEach((e) => { e.sig = ''; }); Player.dirty = true; } };
     Promise.all(Object.keys(FONTS).map((f) => document.fonts.load(`${FONT_WEIGHT[f] || 400} 40px '${f}'`).catch(() => {}))).then(redraw);
@@ -334,4 +310,4 @@ async function main() {
   });
   window.addEventListener('pagehide', () => Saver.now());
 }
-main().catch((e) => { UI.busy('Something went wrong while starting: ' + e.message); console.error(e); });
+main().catch((e) => { Splash.done(); UI.busy('Something went wrong while starting: ' + e.message); console.error(e); });

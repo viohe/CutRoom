@@ -41,7 +41,15 @@ const ICONS = {
   marker: 'M6 21V4h12l-3 4 3 4H6', diamond: 'M12 4l8 8-8 8-8-8z', left: 'M14 7l-5 5 5 5', right: 'M10 7l5 5-5 5',
   pip: 'M3 5h18v14H3zM12 11h7v6h-7z', edit: 'M4 20h4L19 9l-4-4L4 16z', flip: 'M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z',
   timing: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
-  audio: 'M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z'
+  audio: 'M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z',
+  cut: 'M9 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM9 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM8.600 8.600L20 19M8.600 15.400L20 5',
+  spark: 'M12 3l2 6.500L20.500 12 14 14.500 12 21l-2-6.500L3.500 12 10 9.500zM19 3v3M17.500 4.500h3',
+  folder: 'M3 6h6l2 2.500h10V19H3z', user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21a8 8 0 0 1 16 0', menu: 'M4 9h16M4 15h10',
+  search: 'M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0zM15.500 15.500L20 20', send: 'M12 19V5M6 11l6-6 6 6', stop: 'M7 7h10v10H7z',
+  chat: 'M12 4a8 8 0 1 1-4.200 14.800L4 20l1.200-3.800A8 8 0 0 1 12 4zM12 9v6M9 12h6', close: 'M6 6l12 12M18 6L6 18', more: 'M6 12h.01M12 12h.01M18 12h.01',
+  unmark: 'M6 21V4h12l-3 4 3 4H6M14 16l5 5M19 16l-5 5', link: 'M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h18', slip: 'M4 6h16v12H4zM9 9l-3 3 3 3M15 9l3 3-3 3',
+  learn: 'M12 4L2 9l10 5 10-5zM6 11.500V17c3 2.500 9 2.500 12 0v-5.500M22 9v6', check: 'M5 12.500l4.500 4.500L19 7.500', mail: 'M3 6h18v12H3zM3 7l9 7 9-7', out: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
+  layout: 'M4 4h16v16H4zM4 10h16M10 10v10', help: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 .900-1 1.700M12 17h.01'
 };
 function icon(name, filled) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

@@ -80,7 +80,7 @@ function trakBox(tr, id, offsets, big) {
     skip || tr.length !== undefined ? box('edts', full('elst', 0, 0, u32(1, shown, skip, 0x10000))) : new Uint8Array(0),
     box('mdia',
       full('mdhd', 0, 0, u32(0, 0, tr.scale, mdur), u16(0x55c4, 0)),
-      full('hdlr', 0, 0, u32(0), chars(video ? 'vide' : 'soun'), u32(0, 0, 0), chars('Cutroom\0')),
+      full('hdlr', 0, 0, u32(0), chars(video ? 'vide' : 'soun'), u32(0, 0, 0), chars('CutRoom\0')),
       box('minf',
         video ? full('vmhd', 0, 1, u16(0, 0, 0, 0)) : full('smhd', 0, 0, u16(0, 0)),
         box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1))),
@@ -138,7 +138,7 @@ async function exactSeek(v, t, name) {
     v.currentTime = Math.max(0, t - 0.05); // nudge a stuck decoder, then try again
     await sleep(150);
   }
-  throw new Error(`Couldn't read a frame from “${name || 'a clip'}”. Keep Cutroom open and try again.`);
+  throw new Error(`Couldn't read a frame from “${name || 'a clip'}”. Keep CutRoom open and try again.`);
 }
 const copyChunk = (chunk) => { const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d); return d; };
 
@@ -370,7 +370,7 @@ const Exporter = {
       if (track.samples.length !== total) throw new Error(`The video encoder dropped frames (${track.samples.length} of ${total}). Try again.`);
       return track;
     } catch (e) {
-      if (e && (e.name === 'QuotaExceededError' || /reclaimed/i.test(e.message))) throw new Error('iOS paused the video encoder. Keep Cutroom open and on screen, then try again.');
+      if (e && (e.name === 'QuotaExceededError' || /reclaimed/i.test(e.message))) throw new Error('iOS paused the video encoder. Keep CutRoom open and on screen, then try again.');
       throw e;
     } finally {
       if (enc.state !== 'closed') enc.close();
@@ -408,7 +408,7 @@ const Exporter = {
         progress(Player.t / dur, 'Recording in real time');
         await sleep(100);
       }
-      if (hidden) throw new Error('Export stopped because Cutroom left the screen. Keep it open and try again.');
+      if (hidden) throw new Error('Export stopped because CutRoom left the screen. Keep it open and try again.');
       if (broke || Player.r.lost) throw new Error('Recording failed. Close other apps and try again.');
       if (Player.t < dur - 0.25) throw new Error('Recording stopped early. Try again and leave the screen as it is until it finishes.');
     } finally {

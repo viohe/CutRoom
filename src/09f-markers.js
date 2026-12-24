@@ -5,11 +5,12 @@ const markLocal = (c, m) => { const l = localOfSource(c, m.s); if (l !== null) r
 const marksOf = (c) => (c.marks || []).map((m) => ({ c, m, l: markLocal(c, m) })).filter((x) => x.l !== null).map((x) => ({ ...x, t: x.c.start + x.l })).sort((a, b) => a.t - b.t);
 const isSound = (c) => trackOf(c) && trackOf(c).kind === 'audio';
 const allMarks = (kind) => P.clips.filter((c) => (kind === 'audio' ? isSound(c) : kind === 'video' ? !isSound(c) : true)).flatMap(marksOf).sort((a, b) => a.t - b.t);
+const isSoundAsset = (c) => { const a = assetOf(c); return !!a && a.kind === 'audio'; };
 const frameDur = () => 1 / P.fps;
 const shortName = (c) => { const a = assetOf(c); return c.type === 'text' ? 'Text' : c.type === 'adjust' ? 'Layer' : a ? a.name : 'Clip'; };
 
 const Marks = {
-  sel: null, a: null, b: null, // selected mark, and the video / sound pair to line up
+  how: 'sound', sel: null, a: null, b: null, // selected mark, and the video / sound pair to line up
   find(id) { if (!id) return null; for (const c of P.clips) { const x = marksOf(c).find((q) => q.m.id === id); if (x) return x; } return null; },
   /* the clip a "mark here" button means: the selected one if it fits, else the top one under the white line */
   under(kind, t = Player.t) {
@@ -46,7 +47,61 @@ const Marks = {
     if (!x) return;
     edit(() => { x.m.s = srcTime(x.c, clamp(t - x.c.start, 0, x.c.dur)); });
   },
-  remove(id) { const x = this.find(id); if (x) edit(() => { x.c.marks = x.c.marks.filter((m) => m.id !== id); }); },
+  /* Taking a marker away also takes back what lining it up did: the clips it moved, slipped or
+     re-timed go back to how they were before (other edits made since are left alone). */
+  remove(id) {
+    const x = this.find(id);
+    if (!x) return false;
+    let back = false;
+    edit(() => { x.c.marks = x.c.marks.filter((m) => m.id !== id); back = this.restore(x.m); });
+    if (this.sel === id) this.sel = null;
+    return back;
+  },
+  removeLine(m) { let back = false; edit(() => { P.markers = P.markers.filter((q) => q !== m); back = this.restore(m); }); return back; },
+  KEYS: ['start', 'dur', 'srcIn', 'sp', 'spEdit', 'trackId', 'trIn'],
+  /* run a change and note, on the markers that caused it, how the clips were before */
+  tied(ids, fn) {
+    const look = (c) => JSON.stringify(this.KEYS.map((k) => (c[k] === undefined ? null : c[k])));
+    const was = new Map(P.clips.map((c) => [c.id, look(c)])), ripple = P.ripple;
+    if (fn() === false) return;
+    const moved = P.clips.filter((c) => was.has(c.id) && was.get(c.id) !== look(c));
+    const marks = [...P.clips.flatMap((c) => c.marks || []), ...P.markers].filter((m) => m.id && ids.includes(m.id));
+    if (moved.length) for (const m of marks) {
+      m.was = m.was || { ripple, clips: {} };
+      for (const c of moved) if (!m.was.clips[c.id]) m.was.clips[c.id] = JSON.parse(was.get(c.id));
+    }
+  },
+  restore(m) {
+    if (!m.was) return false;
+    const ids = Object.keys(m.was.clips);
+    P.ripple = m.was.ripple;
+    for (const id of ids) {
+      const c = clipById(id);
+      if (!c) continue;
+      this.KEYS.forEach((k, i) => { const v = m.was.clips[id][i]; if (v === null && k === 'spEdit') delete c[k]; else c[k] = v; });
+      if (!trackOf(c)) c.trackId = freeTrack(isSoundAsset(c) ? 'audio' : 'video', c.start, c.dur, c.id);
+    }
+    /* the partner marker holds the same "before"; it is used up now */
+    for (const q of [...P.clips.flatMap((c) => c.marks || []), ...P.markers]) if (q.was) { for (const id of ids) delete q.was.clips[id]; if (!Object.keys(q.was.clips).length) delete q.was; }
+    packMain();
+    for (const id of ids) { const c = clipById(id); if (c) resolveOverlap(c); }
+    return true;
+  },
+  /* the marker under the white line, if there is one */
+  at(t = Player.t) {
+    const reach = clamp(10 / UI.pps, 0.04, 0.3), sel = clipById(UI.sel);
+    const list = [...(sel ? marksOf(sel) : allMarks()).map((x) => ({ t: x.t, m: x.m, c: x.c })), ...P.markers.map((m) => ({ t: m.t, m }))];
+    if (sel && !list.some((x) => Math.abs(x.t - t) <= reach)) list.push(...allMarks().map((x) => ({ t: x.t, m: x.m, c: x.c })));
+    return list.filter((x) => Math.abs(x.t - t) <= reach).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0] || null;
+  },
+  /* the flag button: puts a marker down, or takes away the one it is on */
+  toggle() {
+    const hit = !Player.playing && this.at();
+    if (hit) { const back = hit.c ? this.remove(hit.m.id) : this.removeLine(hit.m); UI.toast(back ? 'Marker removed, and the clip is back how it was' : 'Marker removed'); return; }
+    const c = clipById(UI.sel);
+    if (c && c.type !== 'adjust' && Player.t >= c.start - 1e-3 && Player.t <= clipEnd(c) + 1e-3) this.add(c); else UI.addMarker(true);
+    UI.flagState();
+  },
 
   /* ----- moving a clip without cutting anything ----- */
   freeMain(c) {
@@ -101,15 +156,16 @@ const Marks = {
     if (!a || !b) return UI.toast('Pick a video marker and a sound marker first');
     let problem = '';
     const before = snapshot();
-    edit(() => {
+    edit(() => this.tied([a.m.id, b.m && b.m.id], () => {
       if (how === 'sound') { if (!this.place(b.c, a.t - b.l)) problem = 'The sound is too short to move that far.'; }
       else if (how === 'video') { if (!this.place(a.c, b.t - a.l)) problem = 'That clip can’t move that far.'; }
       else if (how === 'slip') problem = this.slip(a.c, a.m, b.t);
       else problem = this.bend(a.c, [{ m: a.m, t: b.t }]);
-      if (problem) Object.assign(P, JSON.parse(before)); else packMain();
-    });
+      if (problem) { Object.assign(P, JSON.parse(before)); return false; }
+      packMain();
+    }));
     if (problem) return UI.toast(problem);
-    const x = this.find(a.m.id), y = b.m ? this.find(b.m.id) : b;
+    const x = this.find(a.m.id), y = (b.m && this.find(b.m.id)) || b;
     if (x && y) { Player.seek(y.t); UI.toast('Lined up. Undo puts it back.'); }
   },
   /* first video mark to first sound mark, second to second... by changing speed only */
@@ -129,8 +185,14 @@ const Marks = {
     }
     let problem = '';
     const before = snapshot();
-    edit(() => { problem = this.bend(c, pairs); if (problem) Object.assign(P, JSON.parse(before)); });
+    edit(() => this.tied(pairs.map((p) => p.m.id), () => { problem = this.bend(c, pairs); if (problem) { Object.assign(P, JSON.parse(before)); return false; } }));
     UI.toast(problem || `${pairs.length} markers lined up by changing speed. Nothing was cut.`);
+  },
+  clear() {
+    if (!allMarks().length && !P.markers.length) return UI.toast('There are no markers to clear');
+    edit(() => { for (const c of P.clips) delete c.marks; P.markers = []; });
+    this.sel = this.a = this.b = null;
+    UI.toast('All markers cleared. Undo brings them back.');
   },
   async beats() {
     const c = this.under('audio') || beatSource();

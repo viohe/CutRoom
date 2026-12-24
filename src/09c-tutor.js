@@ -28,7 +28,7 @@ const Tutor = {
   async start(steps) {
     this.stop();
     const run = ++this.run;
-    Player.pause(); Modals.close(); Home.hide();
+    Player.pause(); Sheet.close(); Help.close(); Modals.close(); Home.hide();
     this.build();
     this.paused = false; this.pauseBtn.textContent = 'Pause';
     this.mark = hist.undo[hist.undo.length - 1];
@@ -82,7 +82,7 @@ const Tutor = {
     const words = (b) => [b.textContent, b.getAttribute('aria-label') || '', b.querySelector('b') ? b.querySelector('b').textContent : ''].map((s) => s.trim().toLowerCase());
     for (const test of [(s) => s === want, (s) => s.startsWith(want), (s) => want.length > 3 && s.includes(want)]) {
       for (const root of roots) {
-        const hit = [...root.querySelectorAll('button, select, .item')].find((b) => !b.closest('#tutor, .chat, .askrow') && this.visible(b) && words(b).some(test));
+        const hit = [...root.querySelectorAll('button, select, .item')].find((b) => !b.closest('#tutor, #ai, #home, #auth') && this.visible(b) && words(b).some(test));
         if (hit) return hit;
       }
     }

@@ -51,7 +51,7 @@ async function importFiles(files, role) {
       const lost = Object.values(P.assets).find((a) => !MEDIA.has(a.id) && a.kind === kind && a.name === base);
       if (lost) { await loadRuntime(lost, f); await keepMedia(lost, f); relinked++; continue; }
       const meta = await addAsset(f, base, kind);
-      if (role === 'library' || role === 'library-audio') { /* montage picks these up */ }
+      if (role === 'library' || role === 'library-audio') { /* only added to the project */ }
       else if (kind === 'audio') addAudioClip(meta);
       else if (role === 'overlay') addOverlayClip(meta);
       else addMainClip(meta);
@@ -82,17 +82,17 @@ const UI = {
     $('btnRedo').onclick = redo;
     $('btnPlay').onclick = () => Player.toggle();
     $('btnStart').onclick = () => Player.seek(0);
-    $('btnMarker').onclick = () => { const c = clipById(this.sel); if (c && c.type !== 'adjust' && Player.t >= c.start - 1e-3 && Player.t <= clipEnd(c) + 1e-3) Marks.addHere(isSound(c) ? 'audio' : 'video'); else this.addMarker(); };
+    $('btnMarker').onclick = () => Marks.toggle();
     $('btnZoomIn').onclick = () => this.zoom(this.pps * 1.6);
     $('btnZoomOut').onclick = () => this.zoom(this.pps / 1.6);
     $('btnProject').onclick = () => Modals.project();
     $('btnAspect').onclick = () => Modals.project();
     $('btnExport').onclick = () => Modals.export();
     Help.init(); Home.init();
-    $('btnHelp').onclick = () => Help.open();
+    $('btnHelp').replaceChildren(icon('spark')); $('btnHelp').onclick = () => Help.open();
     $('sheetClose').onclick = () => this.closePanel();
     $('modalClose').onclick = () => Modals.close();
-    $('btnRecent').onclick = () => Modals.project();
+    $('btnRecent').onclick = () => { Home.shelf = 'projects'; Home.show('library'); };
     $('saveAct').onclick = () => {
       if (Saver.off === 'tab') location.reload();
       else if (Saver.problem) Saver.now();
@@ -132,7 +132,7 @@ const UI = {
   /* shown whenever something is not being kept */
   saveState() {
     const tab = Saver.off === 'tab', off = Saver.off === 'nostore';
-    const msg = tab ? 'Cutroom is open somewhere else, so this copy stopped saving.' : off ? 'Not saving: storage isn’t available. Export before you close.' : Saver.problem || Saver.media;
+    const msg = tab ? 'CutRoom is open somewhere else, so this copy stopped saving.' : off ? 'Not saving: storage isn’t available. Export before you close.' : Saver.problem || Saver.media;
     $('saveBanner').hidden = !msg;
     $('saveMsg').textContent = msg;
     $('saveAct').textContent = tab ? 'Use this one' : Saver.problem ? 'Retry' : 'OK';
@@ -258,10 +258,23 @@ const UI = {
   },
   updateTime() {
     const now = fmtTime(Player.t), total = ' / ' + fmtTime(projectDuration()), tc = $('tc');
+    this.flagState();
     if (tc.textContent !== now + total) tc.replaceChildren(now, h('span', null, total));
     if (this.sliding) return;
     for (const f of this.live) f();
     if (this.kfSig && !Player.playing) { const c = clipById(this.sel); if (c && kfSignature(c) !== this.kfSig) this.renderPanel(); }
+  },
+  /* the flag button shows when a tap would take a marker away */
+  flagState() {
+    if (this.flagTimer) return;
+    this.flagTimer = setTimeout(() => {
+      this.flagTimer = 0;
+      const on = !Player.playing && !!P && !!Marks.at();
+      if (on === this.flagOn) return;
+      this.flagOn = on;
+      $('btnMarker').replaceChildren(icon(on ? 'unmark' : 'marker')); $('btnMarker').classList.toggle('on', on);
+      $('btnMarker').setAttribute('aria-label', on ? 'Remove marker' : 'Add marker');
+    }, 90);
   },
   playState() {
     $('btnPlay').replaceChildren(icon(Player.playing ? 'pause' : 'play', true));
@@ -467,7 +480,7 @@ const UI = {
     liveEnd();
     const before = snapshot(), i = P.markers.findIndex((m) => Math.abs(m.t - Player.t) < 0.08);
     if (i >= 0 && (Player.playing || keep)) return;
-    if (i >= 0) P.markers.splice(i, 1); else P.markers.push({ t: Player.t, kind: 'user' });
+    if (i >= 0) P.markers.splice(i, 1); else P.markers.push({ id: uid('m'), t: Player.t, kind: 'user' });
     P.markers.sort((a, b) => a.t - b.t);
     pushHistory(before);
     $('btnUndo').disabled = false; $('btnRedo').disabled = true;
@@ -557,7 +570,7 @@ const UI = {
         panel('media', 'Add', 'add'), panel('music', 'Music', 'music'), panel('sfx', 'Sounds', 'sfx'),
         item('text', 'Text', () => this.addText()), item('pip', 'Overlay', () => this.pick('fileMedia', 'overlay')),
         item('fx', 'Effects', () => this.addAdjust('fx')), item('color', 'Color', () => this.addAdjust('color')),
-        panel('marker', 'Markers', 'marks'), panel('wand', 'Montage', 'montage'), panel('beat', 'Beats', 'beats'), panel('mic', 'Voice', 'voice'),
+        panel('marker', 'Markers', 'marks'), panel('beat', 'Beats', 'beats'), panel('mic', 'Voice', 'voice'),
         item('split', 'Split', () => this.split())
       ];
     } else {
@@ -616,6 +629,7 @@ const UI = {
     $('sheetTitle').textContent = def.title;
     body.replaceChildren();
     def.render(body, c);
+    tidy(body);
     body.scrollTop = top;
   },
   toast(msg) {

@@ -1,20 +1,20 @@
 /* ---------- home: start something, carry on with something, or jump to a tool ---------- */
 const Home = {
-  tab: 'edit', after: null, pending: null,
+  tab: 'edit', after: null, pending: null, shelf: 'projects',
+  TABS: [['edit', 'cut', 'Edit'], ['ai', 'spark', 'AI'], ['library', 'folder', 'Library'], ['me', 'user', 'Me']],
   get open() { return !$('home').hidden; },
   init() {
     $('btnHome').replaceChildren(icon('back'));
     $('btnHome').onclick = () => this.show();
-    for (const [id, ic, label, fn] of [['tabEdit', 'edit', 'Edit', () => this.render('edit')], ['tabProjects', 'media', 'Projects', () => this.render('projects')], ['tabAsk', 'wand', 'Ask AI', () => Help.open()]]) {
-      $(id).replaceChildren(icon(ic), label); $(id).onclick = fn;
-    }
+    $('homeLogo').replaceChildren(logo(), h('h1', null, 'CutRoom'));
+    $('homeTabs').replaceChildren(...this.TABS.map(([key, ic, label]) => h('button', { id: 'tab_' + key, 'data-tab': key, onclick: () => (key === 'ai' ? Help.open() : this.render(key)) }, h('i', null, icon(ic)), label)));
   },
-  async show() {
+  async show(tab = 'edit') {
     Player.pause(); UI.closePanel(); UI.sel = null;
     $('home').hidden = false;
-    this.render('edit');
+    this.render(tab);
     this.flag(true);
-    if (!Saver.off) { await Saver.now(); if (this.open) this.render(this.tab); }
+    if (!Saver.off) { await Saver.now(); if (this.open) this.render(this.tab, true); }
   },
   hide() {
     if (!this.open) return;
@@ -32,6 +32,7 @@ const Home = {
   },
   /* called when files have been added from here */
   imported() {
+    if (this.tab === 'library' && !this.after) return this.render('library');
     this.hide();
     const then = this.after; this.after = null;
     if (then && this.hasVideo()) then();
@@ -45,55 +46,105 @@ const Home = {
     if (!c) return UI.toast('This needs a video clip');
     Player.seek(c.start + Math.min(0.6, c.dur / 2)); UI.select(c.id); run(c);
   },
+  cover(p) { return p.thumb && /^data:image\//.test(p.thumb) ? h('img', { src: p.thumb, alt: '', draggable: 'false' }) : h('i', null, icon('media')); },
+  length: (p) => p.clips.reduce((m, c) => Math.max(m, clipEnd(c)), 0),
   card(x) {
-    const p = x.p, dur = p.clips.reduce((m, c) => Math.max(m, clipEnd(c)), 0);
-    return h('button', { class: 'recent', onclick: () => this.openProject(x.key, p.id) },
-      p.thumb && /^data:image\//.test(p.thumb) ? h('img', { src: p.thumb, alt: '' }) : h('i', null, icon('media')),
-      h('b', null, p.name), h('span', null, fmtTime(dur)));
+    const p = x.p;
+    const el = h('button', { class: 'recent', onclick: () => this.openProject(x.key, p.id) }, this.cover(p), h('b', null, p.name), h('span', null, `${fmtTime(this.length(p))} · ${new Date(p.updated || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`));
+    onHold(el, () => this.menu(x));
+    return h('div', { class: 'pcard' }, el, h('button', { class: 'dots', 'aria-label': 'Options for ' + p.name, onclick: () => this.menu(x) }, icon('more')));
+  },
+  /* held down on a project (or tapped its dots) */
+  menu(x) {
+    const p = x.p, mine = p.id === P.id, again = () => this.render(this.tab), n = p.clips.length;
+    Sheet.open({ title: p.name, sub: `${fmtTime(this.length(p))} · ${n} ${n === 1 ? 'clip' : 'clips'} · ${p.aspect} · ${p.fps} fps`, img: this.cover(p), rows: [
+      { icon: 'edit', label: 'Open', fn: () => this.openProject(x.key, p.id) },
+      { icon: 'text', label: 'Rename', fn: () => Sheet.name({ title: 'Rename project', label: 'Project name', value: p.name, done: async (v) => {
+        if (mine) { edit(() => { P.name = v; }); await Saver.now(); } else { p.name = v; await Store.put('kv', x.key, JSON.stringify(p)); }
+        again();
+      } }) },
+      { icon: 'copy', label: 'Duplicate', fn: async () => {
+        if (mine) await Saver.now();
+        try { const copy = JSON.parse(await Store.get('kv', x.key)); copy.id = uid('p'); copy.name = p.name + ' copy'; copy.updated = Date.now(); await Store.put('kv', 'project:' + copy.id, JSON.stringify(copy)); UI.toast('Project duplicated'); }
+        catch (e) { UI.toast('That project could not be copied'); }
+        again();
+      } },
+      mine ? { icon: 'layout', label: 'Shape and frame rate', value: `${p.aspect} · ${p.fps}`, fn: () => { this.hide(); Modals.project(); } } : null,
+      { icon: 'trash', label: 'Delete project', danger: true, fn: () => Sheet.ask({ title: `Delete “${p.name}”?`, sub: 'Its edit and the copies of its clips are removed from CutRoom. The originals in Photos are not touched.', yes: 'Delete', fn: async () => {
+        if (mine) await Projects.fresh();
+        await Projects.remove(x.key); UI.toast('Project deleted'); again();
+      } }) }
+    ] });
   },
   async openProject(key, id) {
     if (id !== P.id) await Projects.open(key);
     this.hide();
   },
-  async render(tab) {
-    this.tab = tab;
-    const body = $('homeBody');
-    $('tabEdit').classList.toggle('on', tab === 'edit'); $('tabProjects').classList.toggle('on', tab === 'projects');
+  async projects() {
     let list = [];
     try { list = await Projects.list(); } catch (e) { /* storage unavailable: nothing to list */ }
     /* the open project belongs in the list even before its first save has landed */
     if (P.clips.length && !list.some((x) => x.p.id === P.id)) list.unshift({ key: 'project:' + P.id, p: P });
+    return list;
+  },
+  async render(tab, onlyIfNew) {
+    this.tab = tab;
+    for (const [k] of this.TABS) $('tab_' + k).classList.toggle('on', k === tab);
+    const list = tab === 'me' ? [] : await this.projects();
     if (this.tab !== tab) return;
-    if (tab === 'projects') {
-      body.replaceChildren(h('h2', null, 'Your projects'), list.length ? h('div', { class: 'plist' }, list.map((x) => {
-        let armed = false;
-        const del = btn('Delete', async () => {
-          if (!armed) { armed = true; del.textContent = 'Tap to confirm'; return; }
-          if (x.p.id === P.id) await Projects.fresh();
-          await Projects.remove(x.key); this.render('projects');
-        }, 'danger');
-        return h('div', { class: 'proj' }, this.card(x), del);
-      })) : note('Videos you work on are kept here.'));
-      return;
-    }
+    /* don't swap a list out from under a finger when nothing in it changed */
+    const sig = tab + this.shelf + list.map((x) => x.key + x.p.name + (x.p.thumb || '').length + this.length(x.p)).join();
+    if (onlyIfNew && sig === this.sig) return;
+    this.sig = sig;
+    const body = $('homeBody'), top = body.dataset.tab === tab ? body.scrollTop : 0;
+    body.replaceChildren(...this[tab](list).filter(Boolean)); body.dataset.tab = tab; body.scrollTop = top;
+  },
+  edit(list) {
     const tools = [
-      ['wand', 'Auto montage', () => this.tool(() => UI.openPanel('montage'))],
-      ['beat', 'Cut to beat', () => this.tool(() => UI.openPanel('beats'))],
-      ['speed', 'Slow motion', () => this.tool(() => this.firstVideo(() => UI.openPanel('speed')))],
+      ['beat', 'Beats', () => this.tool(() => UI.openPanel('beats'))],
+      ['speed', 'Speed', () => this.tool(() => this.firstVideo(() => UI.openPanel('speed')))],
       ['color', 'Filters', () => this.tool(() => this.firstVideo(() => UI.openPanel('color')))],
       ['fx', 'Effects', () => this.tool(() => this.firstVideo(() => UI.openPanel('fx')))],
       ['text', 'Text', () => this.tool(() => UI.addText())],
-      ['audio', 'Extract audio', () => this.tool(() => this.firstVideo((c) => { UI.detachAudio(c); UI.openPanel('volume'); }))],
       ['music', 'Add music', () => this.tool(() => UI.openPanel('music'))],
-      ['mic', 'Voiceover', () => this.tool(() => UI.openPanel('voice'))]
+      ['audio', 'Extract audio', () => this.tool(() => this.firstVideo((c) => { UI.detachAudio(c); UI.openPanel('volume'); }))],
+      ['mic', 'Voiceover', () => this.tool(() => UI.openPanel('voice'))],
+      ['marker', 'Markers', () => this.tool(() => UI.openPanel('marks'))]
     ];
-    body.replaceChildren(...[
-      h('div', { class: 'starts' },
-        h('button', { class: 'start main', onclick: () => this.create() }, h('i', null, icon('plus')), h('b', null, 'New video')),
-        h('button', { class: 'start', onclick: () => this.create(() => UI.openPanel('montage')) }, h('i', null, icon('wand')), h('b', null, 'Montage'))),
-      list.length ? h('h2', null, 'Carry on') : null,
+    return [
+      h('button', { class: 'start main', onclick: () => this.create() }, h('i', null, icon('plus')), h('b', null, 'New video')),
+      list.length ? h('div', { class: 'hrow' }, h('h2', null, 'Your projects'), btn('See all', () => { this.shelf = 'projects'; this.render('library'); }, 'link')) : null,
       list.length ? h('div', { class: 'recents' }, list.slice(0, 8).map((x) => this.card(x))) : null,
-      h('h2', null, 'Tools'),
-      h('div', { class: 'tools' }, tools.map(([ic, label, fn]) => h('button', { onclick: fn }, icon(ic), h('span', null, label))))].filter(Boolean));
+      h('div', { class: 'hrow' }, h('h2', null, 'Tools')),
+      h('div', { class: 'tools' }, tools.map(([ic, label, fn]) => h('button', { onclick: fn }, icon(ic), h('span', null, label))))];
+  },
+  library(list) {
+    const shelves = [['projects', 'Projects'], ['media', 'Videos and photos'], ['sounds', 'Sounds']];
+    const head = h('div', { class: 'seg' }, shelves.map(([k, label]) => btn(label, () => { this.shelf = k; this.render('library'); }, k === this.shelf ? 'on' : '')));
+    if (this.shelf === 'projects') return [h('h2', { class: 'big' }, 'Library'), head, list.length ? h('div', { class: 'pgrid' }, list.map((x) => this.card(x))) : h('div', { class: 'none' }, icon('folder'), h('b', null, 'No projects yet'), btn('New video', () => this.create(), 'primary')),
+      list.length ? note('Press and hold a project to rename, duplicate or delete it.') : null];
+    const audio = this.shelf === 'sounds', files = assetList(audio ? 'audio' : 'visual');
+    const add = btn(audio ? 'Add sounds' : 'Add videos or photos', () => { this.after = null; UI.pick(audio ? 'fileAudio' : 'fileMedia', audio ? 'library-audio' : 'library'); }, 'primary');
+    const use = (a) => { edit(() => (audio ? addAudioClip(a) : addMainClip(a))); this.hide(); UI.toast('Added to the timeline'); };
+    return [h('h2', { class: 'big' }, 'Library'), head, note(`Files in “${P.name}”. Tap one to put it on the timeline.`),
+      files.length ? h('div', { class: audio ? 'list' : 'mgrid' }, files.map((a) => { const rt = MEDIA.get(a.id), t = rt && rt.thumbs && rt.thumbs[0]; return audio
+        ? h('button', { class: 'item', onclick: () => use(a) }, icon('music'), h('div', null, h('b', null, a.name), h('span', null, fmtTime(a.duration))))
+        : h('button', { onclick: () => use(a), 'aria-label': 'Add ' + a.name }, t ? h('img', { src: t.src, alt: '' }) : icon('media'), a.kind === 'video' ? h('span', null, fmtTime(a.duration)) : null); }))
+        : h('div', { class: 'none' }, icon(audio ? 'music' : 'media'), h('b', null, audio ? 'No sounds yet' : 'No videos or photos yet')), add];
+  },
+  me() {
+    const a = Account.me || { email: '', joined: Date.now() };
+    const row = (ic, label, fn, value, cls) => h('button', { class: 'arow' + (cls ? ' ' + cls : ''), onclick: fn }, icon(ic), h('span', null, label), value instanceof Node ? value : value ? h('small', null, value) : null);
+    const people = h('small', null, '…'), users = h('div', { class: 'arow still', hidden: true }, icon('user'), h('span', null, 'People signed up'), people);
+    Account.count().then((n) => { if (n !== null) { people.textContent = n.toLocaleString(); users.hidden = false; } });
+    const space = h('small', null, '');
+    if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { space.textContent = e.usage > 1e9 ? (e.usage / 1e9).toFixed(1) + ' GB' : Math.round((e.usage || 0) / 1e6) + ' MB'; }).catch(() => {});
+    return [
+      h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
+      h('div', { class: 'agroup' }, users, row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
+        h('div', { class: 'arow still' }, icon('folder'), h('span', null, 'Space used on this phone'), space)),
+      h('div', { class: 'agroup' }, row('out', 'Log out', () => Account.logout()),
+        row('trash', 'Delete account', () => Sheet.ask({ title: 'Delete your account?', sub: 'Your email is erased. Projects on this phone stay until you delete them.', yes: 'Delete account', fn: () => Account.remove() }), null, 'red')),
+      note('Projects are saved on this phone. Export the videos you want to keep.')];
   }
 };

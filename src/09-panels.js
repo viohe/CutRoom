@@ -6,7 +6,7 @@ const note = (text) => h('p', { class: 'note' }, text);
 const heading = (text) => h('h3', null, text);
 const btn = (label, fn, cls) => h('button', { onclick: fn, class: cls }, label);
 const line = (...kids) => h('div', { class: 'line' }, ...kids);
-const chips = (options, current, pick) => h('div', { class: 'chips' }, options.map(([v, label]) => btn(label, () => pick(v), v === current ? 'on' : '')));
+const chips = (options, current, pick) => h('div', { class: 'chips', style: options.every((o) => String(o[1]).length <= 8) && options.length > 4 ? `display:grid;grid-template-columns:repeat(${options.length <= 8 ? Math.ceil(options.length / 2) : 4},1fr)` : '' }, options.map(([v, label]) => btn(label, () => pick(v), v === current ? 'on' : '')));
 const kfSignature = (c) => 'k' + Object.values(c.kf).flat().filter((f) => Math.abs(f.t - (Player.t - c.start)) < 0.05).length;
 
 function rangeInput(o, label) {
@@ -127,7 +127,7 @@ async function importLut(file) {
     const id = uid('l'), lut = parseCube(await file.text());
     LUTS.set(id, lut);
     try { if (!Saver.off) await Store.put('kv', 'lut:' + id, lut); }
-    catch (e) { Saver.media = 'That colour table works now but couldn’t be stored, so import it again after you close Cutroom.'; UI.saveState(); }
+    catch (e) { Saver.media = 'That colour table works now but couldn’t be stored, so import it again after you close CutRoom.'; UI.saveState(); }
     const c = clipById(UI.sel);
     if (!c) return;
     edit(() => { c.fx = c.fx.filter((f) => f.type !== 'lut'); const f = makeFx('lut'); f.lut = id; f.name = file.name.replace(/\.cube$/i, ''); c.fx.push(f); });
@@ -206,104 +206,6 @@ function snapCutsToBeats() {
       cur += c.dur;
     }
   });
-}
-
-/* ---------- auto montage ---------- */
-const STYLES = [['hype', 'Hype'], ['velocity', 'Velocity'], ['clean', 'Clean cuts'], ['cinema', 'Cinematic'], ['retro', 'Retro']];
-const MONT = { skip: new Set(), music: '', pace: '2', style: 'hype', len: 0, moments: 'loud' };
-const VELOCITY_SHAPE = [[0, 2.4], [0.35, 1.4], [0.6, 0.45], [1, 0.45]];
-function sourceStarts(asset, needs, loud) {
-  const rt = MEDIA.get(asset.id), D = asset.duration;
-  const spread = needs.map((n, j) => (Math.max(0, D - n) * (j + 0.5)) / needs.length);
-  if (!loud || !rt.peaks) return spread;
-  const taken = [], found = [], step = Math.max(0.1, D / 1500);
-  for (const need of needs) {
-    let best = -1, at = 0;
-    for (let s = 0; s + need <= D; s += step) {
-      if (taken.some(([a, b]) => s < b && s + need > a)) continue;
-      let e = 0, n = 0;
-      for (let i = Math.floor(s * 50); i < (s + need) * 50 && i < rt.peaks.length; i += 3) { e += rt.peaks[i]; n++; }
-      if (n && e / n > best) { best = e / n; at = s; }
-    }
-    if (best < 0) return spread;
-    taken.push([at, at + need]); found.push(at);
-  }
-  return found.sort((a, b) => a - b);
-}
-function styleClip(c, k, style) {
-  const zoom = (from, to, e = 'easeOut') => { c.kf.scale = [{ t: 0, v: from, e }, { t: c.dur, v: to, e: 'linear' }]; };
-  const trans = (type, d) => { if (k) c.trIn = { type, d: Math.min(d, c.dur * 0.6) }; };
-  const add = (type, amount, beat) => { const f = makeFx(type); if (amount !== undefined) f.p.amount = amount; if (beat) f.beat = true; c.fx.push(f); };
-  if (style === 'clean') zoom(k % 2 ? 1.1 : 1, k % 2 ? 1 : 1.1);
-  if (style === 'hype') {
-    zoom(1.14, 1); add('punch', 0.5);
-    if (k % 4 === 0) trans('flash', 0.25); else if (k % 4 === 2) trans('zoomIn', 0.3);
-    if (k % 4 === 1) add('shake', 0.55, true);
-    if (k % 8 >= 4) add('rgb', 26, true);
-  }
-  if (style === 'velocity') { trans(k % 2 ? 'whipLeft' : 'whipRight', 0.24); add('punch', 0.6); }
-  if (style === 'cinema') { zoom(1.03, 1.12, 'linear'); if (k % 2 === 0) trans('dissolve', 0.6); }
-  if (style === 'retro') { zoom(1.04, 1.1); if (k % 3 === 0) trans('glitch', 0.3); else if (k % 3 === 2) trans('dipBlack', 0.24); }
-}
-function styleLayer(style, total) {
-  const looks = { hype: [['look', { preset: 6, amount: 0.7 }], ['vignette', { amount: 0.4 }]], velocity: [['look', { preset: 0, amount: 0.65 }], ['sharpen', { amount: 0.7 }]], cinema: [['look', { preset: 1, amount: 0.85 }], ['bars', { amount: 0.11 }], ['grain', { amount: 0.2 }]], retro: [['look', { preset: 4, amount: 0.7 }], ['vhs', { amount: 0.6 }]] }[style];
-  if (!looks) return;
-  const c = makeClip({ type: 'adjust', trackId: 'v3', start: 0, dur: total });
-  for (const [type, p] of looks) { const f = makeFx(type); Object.assign(f.p, p); c.fx.push(f); }
-  P.clips.push(c);
-}
-async function buildMontage() {
-  const media = assetList('visual').filter((a) => !MONT.skip.has(a.id) && !a.name.endsWith(' freeze'));
-  const song = P.assets[MONT.music] || assetList('audio')[0];
-  if (!media.length) return UI.toast('Add some videos or photos first');
-  if (!song) return UI.toast('Add a song first');
-  UI.busy('Listening for the beat');
-  await sleep(50);
-  const { bpm, beats } = await beatsOf(song.id, 0, song.duration);
-  if (beats.length < 4) { UI.busy(null); return UI.toast('No steady beat found in that song'); }
-  UI.busy('Cutting to the beat');
-  await sleep(30);
-  const period = 60 / bpm, total = MONT.len ? Math.min(MONT.len, song.duration) : song.duration, cuts = [0];
-  for (let i = 0; i < beats.length && beats[i] < total - 0.3;) {
-    const t = beats[i];
-    if (t - cuts[cuts.length - 1] > period * 0.75) cuts.push(t);
-    i += MONT.pace === 'build' ? (t < total * 0.3 ? 4 : t < total * 0.65 ? 2 : 1) : +MONT.pace;
-  }
-  cuts.push(total);
-  const segs = cuts.slice(0, -1).map((a, k) => ({ a, dur: cuts[k + 1] - a, asset: media[k % media.length], k }));
-  const avg = MONT.style === 'velocity' ? 1.08 : 1;
-  for (const a of media) if (a.kind === 'video') {
-    const mine = segs.filter((s) => s.asset === a);
-    sourceStarts(a, mine.map((s) => Math.min(a.duration, s.dur * avg)), MONT.moments === 'loud').forEach((v, j) => { mine[j].srcIn = v; });
-  }
-  pushUndo();
-  P.ripple = true; P.clips = [];
-  P.markers = [...P.markers.filter((m) => m.kind === 'user'), ...beats.filter((t) => t < total).map((t) => ({ t, kind: 'beat' }))].sort((a, b) => a.t - b.t);
-  for (const s of segs) {
-    const c = makeClip({ assetId: s.asset.id, trackId: mainTrack().id, start: s.a, dur: s.dur });
-    if (s.asset.kind === 'video') {
-      c.vol = 0.25; c.srcIn = s.srcIn || 0;
-      if (MONT.style === 'velocity') setShapeInPlace(c, VELOCITY_SHAPE, s.asset.duration);
-      else if (s.dur > s.asset.duration - 0.03) c.sp = [[0, (s.asset.duration - 0.03) / s.dur]];
-      c.srcIn = clamp(c.srcIn, 0, Math.max(0, s.asset.duration - srcLen(c)));
-    }
-    styleClip(c, s.k, MONT.style);
-    if (MONT.style === 'velocity' && s.asset.kind === 'image') c.kf.scale = [{ t: 0, v: 1.35, e: 'easeOut' }, { t: c.dur, v: 1, e: 'linear' }];
-    P.clips.push(c);
-  }
-  P.clips.push(makeClip({ trackId: 'a1', assetId: song.id, start: 0, dur: total, fadeOut: Math.min(1, total / 8) }));
-  styleLayer(MONT.style, total);
-  UI.busy(null);
-  UI.sel = null; UI.closePanel();
-  changed();
-  Player.seek(0);
-  UI.toast(`${segs.length} cuts at about ${bpm} BPM. Press play.`);
-}
-function setShapeInPlace(c, shape, sourceDur) {
-  let avg = 0;
-  for (let i = 1; i < shape.length; i++) avg += ((shape[i][1] + shape[i - 1][1]) / 2) * (shape[i][0] - shape[i - 1][0]);
-  const k = Math.min(1, (sourceDur - 0.03) / (avg * c.dur));
-  c.sp = shape.map(([u, s]) => [u * c.dur, s * k]);
 }
 
 /* ---------- voiceover ---------- */
@@ -483,51 +385,53 @@ const PANELS = {
   } },
   beats: { title: 'Beats', render(b) {
     b.append(line(btn('Find the beats in my song', findBeats, 'primary')),
-      note(`${P.markers.length} markers on the timeline. You can also tap the flag button while the song plays.`),
+      note('Or tap the flag button along with the music while it plays.'),
       heading('Cut the main track on the beat'), line(btn('Every beat', () => cutOnBeats(1)), btn('Every 2', () => cutOnBeats(2)), btn('Every 4', () => cutOnBeats(4)), btn('Every 4 with zoom jumps', () => cutOnBeats(4, true))),
       heading('Line up what you have'), line(btn('Snap my cuts to beats', snapCutsToBeats), btn('Clear markers', () => edit(() => { P.markers = []; }))),
       note('Clips, trim handles and titles also snap to markers as you drag.'));
   } },
-  montage: { title: 'Auto montage', render(b) {
-    const media = assetList('visual'), songs = assetList('audio');
-    if (!songs.some((s) => s.id === MONT.music)) MONT.music = songs[0] ? songs[0].id : '';
-    const set = (k) => (v) => { MONT[k] = v; UI.renderPanel(); };
-    b.append(note('Picks moments from your clips and cuts them to the beat of your song.'),
-      heading('1. Clips'), line(btn('Add clips', () => UI.pick('fileMedia', 'library'))),
-      media.length ? mediaGrid(media, (a, on) => { if (on) MONT.skip.delete(a.id); else MONT.skip.add(a.id); }, (a) => !MONT.skip.has(a.id)) : note('No clips yet.'),
-      heading('2. Song'), line(btn('Add song', () => UI.pick('fileAudio', 'library-audio')), songs.length ? h('select', { 'aria-label': 'Song', onchange: (e) => { MONT.music = e.target.value; } }, songs.map((s) => h('option', { value: s.id, selected: s.id === MONT.music }, s.name))) : null),
-      heading('3. Style'), chips(STYLES, MONT.style, set('style')),
-      heading('Cut speed'), chips([['1', 'Every beat'], ['2', 'Every 2 beats'], ['4', 'Every 4 beats'], ['build', 'Build up']], MONT.pace, set('pace')),
-      heading('Length'), chips([[15, '15 s'], [30, '30 s'], [60, '60 s'], [0, 'Whole song']], MONT.len, set('len')),
-      heading('Moments'), chips([['loud', 'Loudest parts'], ['spread', 'Spread out']], MONT.moments, set('moments')),
-      note('This replaces what is on the timeline. Undo brings it back.'),
-      line(btn('Build my montage', buildMontage, 'primary')));
-  } },
-  marks: { title: 'Markers and sync', render(b) {
-    b.append(h('div', { class: 'trio' }, btn('+ Video', () => Marks.addHere('video'), 'primary'), btn('+ Sound', () => Marks.addHere('audio'), 'primary'), btn('+ Timeline', () => UI.addMarker(true))));
+  marks: { title: 'Markers', render(b) {
     const vids = allMarks('video'), snds = allMarks('audio');
+    /* add, or take away when the white line is on one */
+    const here = (kind) => { const x = Marks.at(); return x && (kind === 'line' ? !x.c : x.c && (kind === 'audio') === isSound(x.c)) ? x : null; };
+    const adder = (kind, ic, name) => {
+      const el = h('button', { class: 'big', onclick: () => {
+        const x = here(kind);
+        if (x) { const back = x.c ? Marks.remove(x.m.id) : Marks.removeLine(x.m); UI.toast(back ? 'Marker removed, and the clip is back how it was' : 'Marker removed'); }
+        else if (kind === 'line') UI.addMarker(true); else Marks.addHere(kind);
+      } });
+      const show = () => { const on = !!here(kind); if (el.dataset.on === String(on)) return; el.dataset.on = on; el.classList.toggle('danger', on); el.replaceChildren(icon(on ? 'unmark' : ic), h('span', null, on ? 'Remove' : name)); };
+      show(); UI.live.push(show);
+      return el;
+    };
+    b.append(heading('Put a marker at the white line'), h('div', { class: 'trio' }, adder('video', 'media', 'On video'), adder('audio', 'music', 'On sound'), adder('line', 'marker', 'On timeline')));
+
     const nearest = (list) => list.slice().sort((x, y) => Math.abs(x.t - Player.t) - Math.abs(y.t - Player.t))[0];
     let a = Marks.find(Marks.a), s = Marks.find(Marks.b);
     if (!a && vids.length) { a = nearest(vids); Marks.a = a.m.id; }
     if (!s && snds.length) { s = nearest(snds); Marks.b = s.m.id; }
-    const target = s || (P.markers.length ? nearest(P.markers.map((m) => ({ t: m.t }))) : null);
+    const lineMark = !s && P.markers.length ? nearest(P.markers) : null, target = s || (lineMark && { t: lineMark.t, m: lineMark });
+    b.append(heading('Line up'));
     if (a && target) {
       const gap = a.t - target.t, frames = Math.round(Math.abs(gap) * P.fps);
-      b.append(heading('Line them up'), note(frames === 0 ? 'These two are on the same frame.' : `The video marker is ${Math.abs(gap).toFixed(2)}s (${frames} frames) ${gap > 0 ? 'after' : 'before'} the ${s ? 'sound marker' : 'nearest timeline marker'}.`),
-        h('div', { class: 'duo' }, s ? btn('Slide the sound', () => Marks.sync('sound', a, s), 'primary') : null, btn('Slide the video', () => Marks.sync('video', a, target), 'primary'),
-          btn('Slip the footage', () => Marks.sync('slip', a, target)), btn('Bend the speed', () => Marks.sync('bend', a, target))),
-        line(btn('Line up all markers in order', () => Marks.syncAll())));
-    } else b.append(note('Put one marker on the video and one on the sound at the white line, then line them up with one tap.'));
+      const choose = (list, current, name, key) => (list.length > 1 ? h('select', { 'aria-label': name, onchange: (e) => { const id = e.target.value, x = Marks.find(id); Marks[key] = id; Marks.sel = id; Player.seek(x.t); UI.refreshTimeline(); UI.renderPanel(); } }, list.map((x, i) => h('option', { value: x.m.id, selected: x.m.id === current }, `${i + 1}  ·  ${fmtTime(x.t)}`))) : h('b', null, fmtTime(list[0].t)));
+      b.append(h('div', { class: 'pair' + (frames === 0 ? ' hit' : '') },
+        h('div', null, h('span', null, 'Video'), choose(vids, a.m.id, 'Video marker', 'a')),
+        h('div', { class: 'gap' }, icon(frames === 0 ? 'check' : 'link'), h('small', null, frames === 0 ? 'In sync' : `${Math.abs(gap).toFixed(2)}s`)),
+        h('div', null, h('span', null, s ? 'Sound' : 'Timeline'), s ? choose(snds, s.m.id, 'Sound marker', 'b') : h('b', null, fmtTime(target.t)))));
+      const ways = [s && ['sound', 'Move sound', 'The sound slides along. Nothing is cut.'], ['video', 'Move video', 'The video clip slides along. Nothing is cut.'], ['slip', 'Slip', 'The clip stays put and shows a different part of its footage.'], ['bend', 'Speed', 'The clip speeds up or slows down so the moment arrives on time.']].filter(Boolean);
+      if (!ways.some((w) => w[0] === Marks.how)) Marks.how = ways[0][0];
+      b.append(chips(ways, Marks.how, (v) => { Marks.how = v; UI.renderPanel(); }), note(ways.find((w) => w[0] === Marks.how)[2]),
+        h('div', { class: 'duo' }, btn('Line up', () => Marks.sync(Marks.how, a, target), 'primary'), btn('Line up all', () => Marks.syncAll())));
+    } else b.append(note('Add one marker on the video and one on the sound. A single tap then puts them on the same frame.'));
+
     const sel = Marks.find(Marks.sel);
     if (sel) {
       b.append(heading(`Selected marker, on ${isSound(sel.c) ? 'the sound' : 'the video'}`),
-        stepper('Move it', (d) => Marks.setTime(sel.m.id, sel.t + d), numButton('Marker time', { value: sel.t, min: sel.c.start, max: clipEnd(sel.c), step: frameDur(), unit: 's', commit: (v) => { sel.m.s = srcTime(sel.c, v - sel.c.start); } })),
-        line(btn('Go to it', () => { Player.seek(sel.t); UI.renderPanel(); }), btn('Bring to white line', () => Marks.setTime(sel.m.id, Player.t)), btn('Delete', () => Marks.remove(sel.m.id), 'danger')));
+        stepper('Move', (d) => Marks.setTime(sel.m.id, sel.t + d), numButton('Marker time', { value: sel.t, min: sel.c.start, max: clipEnd(sel.c), step: frameDur(), unit: 's', commit: (v) => { sel.m.s = srcTime(sel.c, v - sel.c.start); } })),
+        h('div', { class: 'trio' }, btn('Go to it', () => { Player.seek(sel.t); UI.renderPanel(); }), btn('To white line', () => Marks.setTime(sel.m.id, Player.t)), btn('Delete', () => Marks.remove(sel.m.id), 'danger')));
     }
-    const column = (title, list, current, choose) => h('div', { class: 'mcol' }, h('b', null, title), list.length ? list.map((x, i) => h('button', { class: x.m.id === current ? 'on' : '', onclick: () => { choose(x.m.id); Marks.sel = x.m.id; Player.seek(x.t); UI.refreshTimeline(); UI.renderPanel(); } }, h('span', null, `${i + 1}. ${fmtTime(x.t)}`), h('small', null, shortName(x.c)))) : h('p', { class: 'note' }, 'None yet'));
-    if (vids.length || snds.length) b.append(heading('Which two'), h('div', { class: 'mcols' }, column('Video', vids, Marks.a, (v) => { Marks.a = v; }), column('Sound', snds, Marks.b, (v) => { Marks.b = v; })));
-    b.append(line(btn('Mark every beat of the sound', () => Marks.beats())),
-      note('Drag a flag on the timeline to move it. Flags turn green on the same frame. Nothing here cuts a clip: Slide moves it, Slip changes which footage shows, Bend changes speed so the moment arrives on time.'));
+    b.append(heading('Beats'), h('div', { class: 'duo' }, btn('Mark every beat', () => Marks.beats()), btn('Clear all markers', () => Marks.clear(), 'danger')));
   } },
   timing: { title: 'Timing', clip: true, render(b, c) {
     const move = (start) => edit(() => { Marks.place(c, start); packMain(); });
