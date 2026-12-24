@@ -95,7 +95,7 @@ function variant(rt, pitch, reverse) {
 }
 
 /* ---------- mixing ---------- */
-const audible = (c) => c.type === 'media' && !c.muted && trackOf(c) && !trackOf(c).muted && !!(MEDIA.get(c.assetId) && MEDIA.get(c.assetId).audio);
+const audible = (c) => c.type === 'media' && !c.muted && trackOf(c) && !trackOf(c).muted && !!(MEDIA.get(c.assetId) && (MEDIA.get(c.assetId).audio || MEDIA.get(c.assetId).lazy));
 function voiceLevel(T, self) {
   let m = 0;
   for (const o of P.clips) {
@@ -128,17 +128,19 @@ function joined(c, dir) {
     return Math.abs(end - start) < 0.004;
   });
 }
-function scheduleClip(ctx, dest, c, from, when0, cache) {
+function scheduleClip(ctx, dest, c, from, when0, cache, to = Infinity) {
   if (clipEnd(c) <= from + 0.02) return null;
-  const rt = MEDIA.get(c.assetId);
+  const audio = clipAudio(c, Math.max(from, c.start), Math.min(to, clipEnd(c)));
+  if (!audio) return null;
   const ls = Math.max(0, from - c.start), when = when0 + Math.max(0, c.start - from), playDur = c.dur - ls, end = when + playDur;
-  const buf = variant(rt, c.pitch, c.reverse);
+  const buf = audio.buf;
   const src = ctx.createBufferSource(); src.buffer = buf;
   const rate = src.playbackRate;
   rate.setValueAtTime(speedAt(c, ls), when);
   for (const [pt, s] of c.sp) if (pt > ls && pt < c.dur) rate.linearRampToValueAtTime(s, when + pt - ls);
   rate.linearRampToValueAtTime(speedAt(c, c.dur), end);
   let offset = srcTime(c, ls);
+  offset -= audio.base;
   if (c.reverse) offset = buf.duration - offset;
 
   let duck = null;
@@ -182,30 +184,26 @@ function masterBus(ctx, extra) {
   return input;
 }
 
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const AudioEngine = {
   ctx: null, bus: null, nodes: [], tap: null,
+  stale: false,
+  /* must be called from a tap the first time: iOS only lets sound start inside one */
   ensure() {
+    /* after the app has been in the background iOS can leave a context "running" but mute */
+    if (this.ctx && this.stale) { this.stop(); const old = this.ctx; this.ctx = null; old.close().catch(() => {}); }
+    this.stale = false;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC();
-      this.ctx.addEventListener('statechange', () => Player.audioState());
+      const made = this.ctx;
+      made.addEventListener('statechange', () => { if (this.ctx === made) Player.audioState(); });
     }
     try { if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'playback'; } catch (e) { /* older iOS */ }
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     return this.ctx;
   },
-  /* older iPhones silence web audio while the ring switch is off unless a media element is playing */
-  keeper: null,
-  keepAwake(on) {
-    if (navigator.audioSession || !/iP(hone|ad|od)/.test(navigator.userAgent)) return;
-    if (!this.keeper) {
-      if (!on) return;
-      this.keeper = h('audio', { loop: true, playsinline: true });
-      this.keeper.src = URL.createObjectURL(wavBlob([new Float32Array(SR / 4)]));
-    }
-    if (on) this.keeper.play().catch(() => {}); else this.keeper.pause();
-  },
-  prepare() { for (const c of P.clips) if (audible(c)) variant(MEDIA.get(c.assetId), c.pitch, c.reverse); },
+  prepare() { return Segments.prepare(0, Infinity); },
   start(from, when) {
     this.stop();
     this.bus = masterBus(this.ctx, this.tap);
@@ -217,6 +215,7 @@ const AudioEngine = {
     if (this.bus) { this.bus.disconnect(); this.bus = null; }
   },
   audition(chs) {
+    if (Soundtrack.on) return void new Audio(URL.createObjectURL(wavBlob(chs))).play().catch(() => UI.toast('Tap Hear again'));
     const ctx = this.ensure(), b = ctx.createBuffer(chs.length, chs[0].length, SR);
     chs.forEach((d, i) => b.getChannelData(i).set(d));
     const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
@@ -230,8 +229,9 @@ async function renderMix(duration, onBlock, check) {
   for (let at = 0; at < total; at += BLOCK) {
     if (check) check();
     const pre = Math.min(ROLL, at), len = Math.min(BLOCK, total - at), from = (at - pre) / SR, to = (at + len) / SR;
+    await Segments.prepare(from, to);
     const ctx = new Off(2, pre + len, SR), bus = masterBus(ctx);
-    for (const c of P.clips) if (audible(c) && c.start < to && clipEnd(c) > from) scheduleClip(ctx, bus, c, from, 0, cache);
+    for (const c of P.clips) if (audible(c) && c.start < to && clipEnd(c) > from) scheduleClip(ctx, bus, c, from, 0, cache, to);
     const out = await ctx.startRendering();
     await onBlock(out.getChannelData(0).subarray(pre), out.getChannelData(1).subarray(pre), at);
   }
@@ -277,7 +277,8 @@ function detectBeats(buf) {
 }
 
 /* ---------- AAC audio from .mp4/.mov without loading the whole file ---------- */
-async function mp4AudioToADTS(blob) {
+const AAC_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+async function mp4AudioIndex(blob) {
   const str = (d, o) => String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3));
   let off = 0, moov = null;
   while (off + 8 <= blob.size) {
@@ -311,20 +312,13 @@ async function mp4AudioToADTS(blob) {
     const sizes = Array.from({ length: count }, (_, i) => fixed || moov.getUint32(stsz.s + 12 + i * 4));
     const wide = stco.type === 'co64', nChunks = moov.getUint32(stco.s + 4);
     const runs = Array.from({ length: moov.getUint32(stsc.s + 4) }, (_, i) => [moov.getUint32(stsc.s + 8 + i * 12), moov.getUint32(stsc.s + 12 + i * 12)]);
-    const parts = [];
+    /* where every compressed frame sits in the file */
+    const at = new Float64Array(count), len = new Uint32Array(count);
     let sample = 0, run = 0;
     for (let c = 0; c < nChunks && sample < count; c++) {
       while (run + 1 < runs.length && c + 1 >= runs[run + 1][0]) run++;
-      const at = wide ? Number(moov.getBigUint64(stco.s + 8 + c * 8)) : moov.getUint32(stco.s + 8 + c * 4);
-      const mine = sizes.slice(sample, sample + runs[run][1]);
-      const data = new Uint8Array(await blob.slice(at, at + mine.reduce((a, b) => a + b, 0)).arrayBuffer());
-      let p = 0;
-      for (const z of mine) {
-        const len = z + 7;
-        parts.push(new Uint8Array([0xff, 0xf1, ((asc.obj - 1) << 6) | (asc.freq << 2) | (asc.ch >> 2), ((asc.ch & 3) << 6) | (len >> 11), (len >> 3) & 255, ((len & 7) << 5) | 31, 0xfc]), data.subarray(p, p + z));
-        p += z;
-      }
-      sample += mine.length;
+      let o = wide ? Number(moov.getBigUint64(stco.s + 8 + c * 8)) : moov.getUint32(stco.s + 8 + c * 4);
+      for (let i = 0; i < runs[run][1] && sample < count; i++, sample++) { at[sample] = o; len[sample] = sizes[sample]; o += sizes[sample]; }
     }
     /* encoder delay, taken from the edit list */
     let prime = 0;
@@ -335,8 +329,94 @@ async function mp4AudioToADTS(blob) {
       const scale = moov.getUint32(mdhd.s + (moov.getUint8(mdhd.s) === 1 ? 20 : 12));
       if (mt > 0 && mt < scale) prime = mt / scale;
     }
-    return { adts: new Blob(parts), prime };
+    const rate = AAC_RATES[asc.freq];
+    if (!rate || !sample) continue;
+    return { asc, prime, rate, count: sample, at, len, duration: (sample * 1024) / rate - prime };
   }
   return null;
 }
 
+
+/* frames a..b as a standalone AAC stream the browser can decode */
+async function adtsSlice(blob, x, a, b) {
+  const parts = [], { asc } = x;
+  for (let i = a; i < b;) {
+    let j = i + 1;
+    while (j < b && x.at[j] === x.at[j - 1] + x.len[j - 1]) j++;
+    const data = new Uint8Array(await blob.slice(x.at[i], x.at[j - 1] + x.len[j - 1]).arrayBuffer());
+    for (let p = 0; i < j; i++) {
+      const z = x.len[i], n = z + 7;
+      parts.push(new Uint8Array([0xff, 0xf1, ((asc.obj - 1) << 6) | (asc.freq << 2) | (asc.ch >> 2), ((asc.ch & 3) << 6) | (n >> 11), (n >> 3) & 255, ((n & 7) << 5) | 31, 0xfc]), data.subarray(p, p + z));
+      p += z;
+    }
+  }
+  return new Blob(parts);
+}
+/* decoded sound for source seconds from..to; sample 0 of the result is exactly `from` */
+async function decodeRange(blob, x, from, to) {
+  const first = Math.max(0, Math.floor(((from + x.prime) * x.rate) / 1024) - 3);
+  const last = Math.min(x.count, Math.ceil(((to + x.prime) * x.rate) / 1024) + 2);
+  const raw = await decodeBytes(await (await adtsSlice(blob, x, first, Math.max(last, first + 4))).arrayBuffer());
+  const skip = Math.round((from + x.prime - (first * 1024) / x.rate) * raw.sampleRate);
+  const n = Math.max(1, Math.round((to - from) * raw.sampleRate));
+  const out = new AudioBuffer({ numberOfChannels: raw.numberOfChannels, length: n, sampleRate: raw.sampleRate });
+  for (let ch = 0; ch < raw.numberOfChannels; ch++) {
+    const src = raw.getChannelData(ch), dst = out.getChannelData(ch);
+    const lead = Math.max(0, -skip);
+    if (lead < n) dst.set(src.subarray(Math.max(0, skip), Math.max(0, skip) + Math.min(n - lead, src.length - Math.max(0, skip))), lead);
+  }
+  return out;
+}
+
+/* ---------- long files keep only the stretches in use ----------
+   A 10 minute video is ~230 MB as raw sound; three of them would crash Safari. */
+const LAZY_SECONDS = 90;
+const Segments = {
+  map: new Map(), bytes: 0, limit: 150e6,
+  /* segment start times sit on a 25 ms grid so pitch-shifter grains line up between segments */
+  range(c, from, to, duration) {
+    const a = srcTime(c, clamp(from - c.start, 0, c.dur)), b = srcTime(c, clamp(to - c.start, 0, c.dur));
+    const lo = Math.max(0, Math.floor((Math.min(a, b) - 0.5) * 40) / 40), hi = Math.min(duration, Math.ceil((Math.max(a, b) + 0.5) * 40) / 40);
+    return [lo, Math.max(lo + 0.1, hi)];
+  },
+  key: (c, lo, hi) => `${c.assetId}|${lo}|${hi}|${c.pitch || 0}|${c.reverse ? 1 : 0}`,
+  find(c, from, to) {
+    const rt = MEDIA.get(c.assetId), [lo, hi] = this.range(c, from, to, rt.lazy.duration);
+    let hit = this.map.get(this.key(c, lo, hi));
+    if (!hit) for (const s of this.map.values()) if (s.asset === c.assetId && s.pitch === (c.pitch || 0) && s.reverse === !!c.reverse && s.lo <= lo + 0.5 && s.hi >= hi - 0.5) { hit = s; break; }
+    if (hit) hit.used = performance.now();
+    return hit || null;
+  },
+  async load(c, from, to) {
+    if (this.find(c, from, to)) return;
+    const rt = MEDIA.get(c.assetId), [lo, hi] = this.range(c, from, to, rt.lazy.duration);
+    let buf = await decodeRange(rt.blob, rt.lazy, lo, hi);
+    if (c.pitch) buf = pitchShift(buf, c.pitch);
+    if (c.reverse) buf = reverseBuffer(buf);
+    const size = buf.length * buf.numberOfChannels * 4;
+    this.map.set(this.key(c, lo, hi), { asset: c.assetId, pitch: c.pitch || 0, reverse: !!c.reverse, lo, hi, buf, size, used: performance.now() });
+    this.bytes += size;
+  },
+  /* make everything audible between from..to ready, dropping the least recently used beyond the limit */
+  async prepare(from, to) {
+    const since = performance.now();
+    for (const c of P.clips) {
+      if (!audible(c) || c.start >= to || clipEnd(c) <= from) continue;
+      const rt = MEDIA.get(c.assetId);
+      if (!rt.lazy) { variant(rt, c.pitch, c.reverse); continue; }
+      await this.load(c, Math.max(from, c.start), Math.min(to, clipEnd(c)));
+    }
+    for (const [k, s] of [...this.map].sort((a, b) => a[1].used - b[1].used)) {
+      if (this.bytes <= this.limit || s.used >= since) break;
+      this.map.delete(k); this.bytes -= s.size;
+    }
+  },
+  forget(assetId) { for (const [k, s] of this.map) if (!assetId || s.asset === assetId) { this.map.delete(k); this.bytes -= s.size; } }
+};
+/* the buffer to play for a clip between project times from..to: {buf, base} or null */
+function clipAudio(c, from, to) {
+  const rt = MEDIA.get(c.assetId);
+  if (!rt.lazy) return { buf: variant(rt, c.pitch, c.reverse), base: 0 };
+  const s = Segments.find(c, from, to);
+  return s ? { buf: s.buf, base: s.lo } : null;
+}

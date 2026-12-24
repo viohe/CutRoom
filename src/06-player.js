@@ -1,6 +1,6 @@
 /* ---------- video elements are expensive on phones, so a small pool is shared ---------- */
 const Pool = {
-  items: [], seq: 0, max: 6, box: null,
+  items: [], seq: 0, max: 4, box: null,
   drop(it) {
     it.v.pause(); it.v.removeAttribute('src'); it.v.load(); it.v.remove();
     const tex = Player.r && Player.r.texs.get('vid:' + it.v._id);
@@ -12,7 +12,11 @@ const Pool = {
     if (!this.box) { this.box = h('div', { style: 'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0.01;pointer-events:none;z-index:-1', 'aria-hidden': 'true' }); document.body.append(this.box); }
     const v = makeVideo(MEDIA.get(assetId).url);
     v._id = ++this.seq;
-    for (const ev of ['seeked', 'loadeddata', 'loadedmetadata']) v.addEventListener(ev, () => { Player.dirty = true; });
+    for (const ev of ['seeked', 'loadeddata', 'loadedmetadata']) v.addEventListener(ev, () => { v._frame = (v._frame || 0) + 1; v._frameAt = performance.now(); Player.dirty = true; });
+    if (v.requestVideoFrameCallback) {
+      const seen = () => { v._frame = (v._frame || 0) + 1; v._frameAt = performance.now(); v.requestVideoFrameCallback(seen); };
+      v.requestVideoFrameCallback(seen);
+    }
     this.box.append(v);
     primeVideo(v);
     return v;
@@ -55,7 +59,13 @@ const Pool = {
         const drift = v.currentTime - want;
         if (v.paused) { if (Math.abs(drift) > 0.06 && !v.seeking) v.currentTime = want; v.playbackRate = rate; v.play().catch(() => {}); }
         else if (Math.abs(drift) > Math.max(0.3, rate * 0.25) && !v.seeking) v.currentTime = want;
-        else { const r = clamp(rate * (drift > 0.06 ? 0.93 : drift < -0.06 ? 1.07 : 1), 0.0625, 16); if (Math.abs(v.playbackRate - r) > 0.02) v.playbackRate = r; }
+        else {
+          /* nudge only after real drift and until it is gone: constant rate changes stutter on iOS */
+          if (Math.abs(drift) > 0.09) v._nudge = drift > 0 ? 0.93 : 1.07;
+          else if (Math.abs(drift) < 0.02 || (v._nudge < 1) !== (drift > 0)) v._nudge = 1;
+          const r = clamp(rate * (v._nudge || 1), 0.0625, 16);
+          if (Math.abs(v.playbackRate - r) > 0.02) v.playbackRate = r;
+        }
       } else {
         if (!v.paused) v.pause();
         if (!v.seeking && Math.abs(v.currentTime - want) > 0.015) { v.currentTime = want; busy = true; }
@@ -88,7 +98,9 @@ function previewSource(c) {
   const it = Pool.items.find((x) => x.clipId === c.id);
   if (!it) return null;
   const v = it.v, ready = v.readyState >= 2 && !v.seeking;
-  return { key: 'vid:' + v._id, el: ready ? v : null, dynamic: true, w: v.videoWidth || a.width, h: v.videoHeight || a.height };
+  /* the same stamp means the same picture, so it need not be sent to the GPU again */
+  const stamp = performance.now() - v._frameAt < 120 ? 'f' + v._frame : 't' + v.currentTime;
+  return { key: 'vid:' + v._id, el: ready ? v : null, dynamic: true, stamp, w: v.videoWidth || a.width, h: v.videoHeight || a.height };
 }
 const even = (x) => Math.max(2, Math.round(x / 2) * 2);
 
@@ -102,20 +114,22 @@ const Player = {
   reinit() { this.resize(); },
   /* the audio context changed state underneath us (a phone call, Siri, a slow start) */
   audioState() {
-    if (!this.playing || !this.armed) return;
+    if (!this.playing || !this.armed || this.useEl) return;
     const running = AudioEngine.ctx.state === 'running';
     if (running && !this.useCtx) this.begin(this.clock());
     else if (!running && this.useCtx) this.pause();
   },
   /* start picture and sound together from time t */
   begin(t) {
+    this.useEl = false;
     const ctx = AudioEngine.ctx;
     this.startT = t; this.useCtx = ctx.state === 'running';
     this.startWhen = ctx.currentTime + 0.08; this.startPerf = performance.now() + 80;
     if (this.useCtx) AudioEngine.start(t, this.startWhen); else AudioEngine.stop();
   },
+  quality: 960, slow: 0, lastDraw: 0, drawn: '',
   resize() {
-    const [W, H] = ASPECTS[P.aspect], k = 960 / Math.max(W, H);
+    const [W, H] = ASPECTS[P.aspect], k = this.quality / Math.max(W, H);
     this.r.size(even(W * k), even(H * k));
     this.dirty = true;
   },
@@ -124,27 +138,60 @@ const Player = {
     const dur = projectDuration();
     if (!dur) return;
     if (this.t >= dur - 0.05) this.t = 0;
+    if (Soundtrack.on && P.clips.some(audible)) return this.playFile();
     const ctx = AudioEngine.ensure(), token = ++this.token;
-    this.playing = true; this.armed = false; this.preview = null;
+    this.playing = true; this.armed = false; this.preview = null; this.useEl = false;
     UI.playState();
     /* everything that needs the tap (sound, video) starts before the first await */
     const woke = ctx.state === 'running' ? null : ctx.resume().catch(() => {});
-    AudioEngine.keepAwake(true);
     Pool.unlock();
     Pool.sync(this.t, false);
     if (woke) await Promise.race([woke, sleep(1500)]);
     const until = performance.now() + 400;
     while (performance.now() < until && Pool.items.some((i) => i.v.seeking)) await sleep(16);
     if (token !== this.token) return;
-    AudioEngine.prepare();
+    const slow = setTimeout(() => { if (token === this.token) UI.toast('Getting the sound ready…'); }, 500);
+    try { await AudioEngine.prepare(); } catch (e) { console.warn(e); UI.toast('Part of the sound couldn’t be read'); }
+    clearTimeout(slow);
+    if (token !== this.token) return;
     this.begin(this.t);
     this.armed = true;
     if (!this.useCtx && P.clips.some(audible)) UI.toast('Sound is still starting up. If you hear nothing, pause and press play again.');
   },
+  /* iPhone: picture follows a rendered sound file (see Soundtrack) */
+  async playFile() {
+    const token = ++this.token;
+    this.playing = true; this.armed = false; this.preview = null; this.useEl = true; this.useCtx = false;
+    UI.playState();
+    const ready = Soundtrack.ready();
+    let started = ready ? Soundtrack.start(this.t) : null;
+    if (!ready) Soundtrack.unlock();
+    Pool.unlock();
+    Pool.sync(this.t, false);
+    if (!ready) {
+      const slow = setTimeout(() => { if (token === this.token) UI.toast('Getting the sound ready…'); }, 500);
+      let failed = false;
+      try { await Soundtrack.build(); } catch (e) { console.warn(e); failed = true; }
+      clearTimeout(slow);
+      if (token !== this.token) return;
+      if (failed || !Soundtrack.url) return this.fallBack('Couldn’t prepare the sound. Press play again.');
+      started = Soundtrack.start(this.t);
+    }
+    const ok = await started;
+    if (token !== this.token) return;
+    if (!ok) {
+      if (!Soundtrack.el.error) { this.pause(); return UI.toast('Press play again to start the sound'); }
+      return this.fallBack('Press play again');
+    }
+    this.startT = this.t; this.startPerf = performance.now();
+    this.armed = true;
+  },
+  /* the file route failed: use live audio from the next tap on */
+  fallBack(message) { this.pause(); Soundtrack.broken = true; UI.toast(message); },
   pause() {
     if (!this.playing) return;
     this.token++; this.playing = false; this.armed = false;
-    AudioEngine.stop(); AudioEngine.keepAwake(false); Pool.pauseAll();
+    AudioEngine.stop(); Soundtrack.stop(); Pool.pauseAll();
     this.dirty = true;
     UI.playState(); UI.updateTime();
   },
@@ -156,6 +203,12 @@ const Player = {
     UI.follow(); UI.updateTime();
   },
   clock() {
+    if (this.useEl) {
+      const el = Soundtrack.el, now = performance.now();
+      let t = this.startT + (now - this.startPerf) / 1000;
+      if (!el.paused && !el.ended && Math.abs(t - el.currentTime) > 0.07) { t = el.currentTime; this.startT = t; this.startPerf = now; }
+      return t;
+    }
     const el = this.useCtx ? AudioEngine.ctx.currentTime - this.startWhen : (performance.now() - this.startPerf) / 1000;
     return this.startT + Math.max(0, el);
   },
@@ -165,16 +218,26 @@ const Player = {
       const dur = projectDuration(), t = this.clock();
       this.t = Math.min(t, dur);
       UI.follow(); UI.updateTime();
-      this.dirty = true;
+      if (Math.floor(t * P.fps) !== this.drawn) this.dirty = true;
+      this.pace();
       if (t >= dur) this.pause();
     }
     if (this.dirty) this.draw();
+  },
+  /* measures how smoothly playback runs and trades preview sharpness for speed */
+  pace() {
+    const now = performance.now(), gap = now - this.lastDraw;
+    this.lastDraw = now;
+    if (gap > 500 || document.hidden) return;
+    this.slow = this.slow * 0.95 + (gap > 45 ? 0.05 : 0);
+    if (this.slow > 0.35 && this.quality > 540) { this.quality = this.quality > 720 ? 720 : 540; this.slow = 0; this.resize(); }
   },
   draw() {
     this.dirty = false;
     const dur = projectDuration();
     const t = Math.max(0, Math.min(this.preview !== null ? this.preview : this.t, dur - 0.5 / P.fps));
     const busy = Pool.sync(t, this.playing && this.armed);
+    this.drawn = this.playing ? Math.floor(t * P.fps) : '';
     this.r.render(t, previewSource);
     if (busy && !this.playing && this.busyFrames++ < 120) this.dirty = true; else this.busyFrames = 0;
   }

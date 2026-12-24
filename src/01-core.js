@@ -71,7 +71,7 @@ let P = null;
 
 function newProject(name, aspect) {
   return {
-    v: 1, name: name || 'My edit', aspect: aspect || '9:16', fps: 30, ripple: true, demo: false,
+    v: 1, id: uid('p'), updated: 0, stored: false, name: name || 'Edit ' + new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), aspect: aspect || '9:16', fps: 30, ripple: true,
     tracks: [
       { id: 'v3', kind: 'video', name: 'V3' }, { id: 'v2', kind: 'video', name: 'V2' }, { id: 'v1', kind: 'video', name: 'V1', main: true },
       { id: 'a1', kind: 'audio', name: 'A1' }, { id: 'a2', kind: 'audio', name: 'A2' }
@@ -342,7 +342,7 @@ const storageMessage = (e) => (e && e.name === 'QuotaExceededError'
   : 'Your latest changes are not saved yet.');
 const Saver = {
   timer: 0, running: null, again: false, hold: false, off: '', problem: '', media: '',
-  soon() { clearTimeout(this.timer); this.timer = setTimeout(() => this.now(), 350); },
+  soon() { clearTimeout(this.timer); this.timer = setTimeout(() => this.now(), 350); Soundtrack.later(); },
   /* resolves true once the current project is safely written */
   now() {
     clearTimeout(this.timer);
@@ -356,7 +356,12 @@ const Saver = {
     try {
       while (this.again && !this.off) {
         this.again = false;
-        try { await Store.put('kv', 'project', JSON.stringify(P)); ok = true; this.report(''); }
+        /* a new project that nothing has been put in yet isn't worth keeping */
+        if (!P.stored && !P.clips.length && !P.markers.length && !Object.keys(P.assets).length) { ok = true; continue; }
+        P.stored = true; P.updated = Date.now(); P.at = Player.t;
+        try { await Store.put('kv', 'project:' + P.id, JSON.stringify(P));
+          if (this.current !== P.id) { await Store.put('kv', 'current', P.id); this.current = P.id; }
+          ok = true; this.report(''); }
         catch (e) { ok = false; this.report(storageMessage(e)); }
       }
       return ok;

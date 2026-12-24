@@ -1,33 +1,79 @@
 /* ---------- project screens and start-up ---------- */
 let Downloads = null;
 
-/* replace the project. Old files are deleted only after the new project is safely written. */
-async function startEmpty() {
-  Player.pause();
-  const old = Object.keys(P.assets);
-  P = newProject('My edit', P.aspect);
-  hist.undo.length = 0; hist.redo.length = 0;
-  for (const id of old) { const rt = MEDIA.get(id); if (rt) URL.revokeObjectURL(rt.url); MEDIA.delete(id); }
-  Pool.clear();
-  Player.t = 0; UI.sel = null; MONT.skip.clear(); UI.closePanel();
-  Saver.media = ''; UI.saveState();
-  changed();
-  if (await Saver.now()) await cleanupStorage();
-}
-/* remove stored files no project uses any more */
+/* ---------- projects: every launch starts a new one; earlier ones are kept ---------- */
+const Projects = {
+  others: false,
+  /* [{key, p}] newest first; unreadable entries are left alone */
+  async list() {
+    const out = [];
+    for (const key of await Store.keys('kv')) {
+      if (!String(key).startsWith('project:')) continue;
+      try { out.push({ key, p: readProject(await Store.get('kv', key)) }); } catch (e) { console.warn('unreadable project', key, e); }
+    }
+    return out.sort((a, b) => b.p.updated - a.p.updated);
+  },
+  /* drop what the current project holds in memory */
+  release() {
+    Player.pause(); Segments.forget(); Pool.clear();
+    for (const id of Object.keys(P.assets)) {
+      const rt = MEDIA.get(id); if (rt) URL.revokeObjectURL(rt.url); MEDIA.delete(id);
+      const tex = Player.r.texs.get('img:' + id);
+      if (tex) { Player.r.gl.deleteTexture(tex.tex); Player.r.texs.delete('img:' + id); }
+    }
+    hist.undo.length = 0; hist.redo.length = 0; live = null;
+    Player.t = 0; UI.sel = null; MONT.skip.clear(); UI.closePanel();
+    Saver.media = ''; UI.saveState();
+  },
+  /* make sure the current project is written before leaving it */
+  async leave() {
+    if (Saver.off) return true; // nothing is being saved, and the person has been told
+    if (await Saver.now()) return true;
+    UI.toast('This project isn’t saved yet, so it stays open. Free some space and try again.');
+    return false;
+  },
+  async fresh() {
+    if (!await this.leave()) return;
+    const had = P.stored;
+    this.release();
+    P = newProject('', P.aspect);
+    this.others = this.others || had;
+    this.remember();
+    changed();
+  },
+  async open(key) {
+    if (!await this.leave()) return;
+    let next;
+    try { next = readProject(await Store.get('kv', key)); }
+    catch (e) { return UI.toast('That project could not be opened'); }
+    this.release();
+    await loadProject(next);
+    UI.busy(null);
+    Player.t = clamp(P.at || 0, 0, projectDuration());
+    this.remember();
+    this.others = (await this.list()).some((x) => x.p.id !== P.id);
+    changed();
+  },
+  /* which project to come back to next time */
+  remember() { if (!Saver.off) { Saver.current = P.id; Store.put('kv', 'current', P.id).catch(() => {}); } },
+  async remove(key) {
+    await Store.del('kv', key);
+    this.others = (await this.list()).some((x) => x.p.id !== P.id);
+    UI.refresh();
+    await cleanupStorage();
+  }
+};
+const startEmpty = () => Projects.fresh();
+/* remove stored files that no saved project mentions any more */
 async function cleanupStorage() {
+  if (Saver.off) return;
   try {
-    for (const id of await Store.keys('blobs')) if (!P.assets[id]) await Store.del('blobs', id);
-    const used = new Set(P.clips.flatMap((c) => c.fx.map((f) => (f.type === 'lut' ? 'lut:' + f.lut : ''))));
-    for (const k of await Store.keys('kv')) if (String(k).startsWith('lut:') && !used.has(k)) await Store.del('kv', k);
+    const texts = [JSON.stringify(P)];
+    for (const k of await Store.keys('kv')) if (/^(project|damaged-)/.test(String(k))) texts.push(String(await Store.get('kv', k)));
+    const used = (id) => texts.some((s) => s.includes(id));
+    for (const id of await Store.keys('blobs')) if (!used(id)) await Store.del('blobs', id);
+    for (const k of await Store.keys('kv')) if (String(k).startsWith('lut:') && !used(String(k).slice(4))) await Store.del('kv', k);
   } catch (e) { /* leftovers only take up space; they are retried next time */ }
-}
-async function loadDemo() {
-  UI.busy('Setting up the demo');
-  try { await buildDemo(); }
-  catch (e) { UI.toast('The demo could not be built: ' + e.message); }
-  UI.busy(null);
-  changed(); Player.seek(0);
 }
 async function saveFile(blob, filename) {
   const downloads = Downloads && await Downloads;
@@ -50,6 +96,7 @@ const Modals = {
   },
   close() {
     if (Exporter.running) Exporter.cancel();
+    if (Help.ctl) Help.ctl.abort();
     $('modal').hidden = true;
     $('modalBody').replaceChildren();
     Player.dirty = true;
@@ -57,17 +104,11 @@ const Modals = {
   project() {
     this.open('Project', (b) => {
       const again = () => this.project();
+      const saved = h('div', { class: 'plist' });
+      this.fillProjects(saved);
       const name = h('input', { type: 'text', 'aria-label': 'Project name' });
       name.value = P.name;
       name.addEventListener('change', () => { edit(() => { P.name = name.value.trim() || 'My edit'; }); });
-      const confirm = (label, ask, run) => {
-        let armed = false;
-        const el = btn(label, () => {
-          if (!armed) { armed = true; el.textContent = ask; el.classList.add('danger'); return; }
-          this.close(); run();
-        });
-        return el;
-      };
       b.append(heading('Name'), name,
         heading('Shape'), chips([['9:16', '9:16 Shorts, Reels'], ['16:9', '16:9 YouTube'], ['1:1', '1:1 Square'], ['4:5', '4:5 Feed']], P.aspect, (v) => { edit(() => { P.aspect = v; }); again(); }),
         heading('Frame rate'), chips([[30, '30 fps'], [60, '60 fps']], P.fps, (v) => { edit(() => { P.fps = v; }); again(); }),
@@ -75,12 +116,42 @@ const Modals = {
         note('When on, clips on the main track close up gaps on their own.'),
         heading('How to edit'),
         note('Tap a clip to select it, then use the bar at the bottom. Drag the yellow handles to trim. Hold a clip, then drag to move it. Swipe the timeline to scrub and pinch it to zoom. Drag the preview to move the selected picture.'),
-        heading('Start over'), line(
-          confirm('Start a new empty project', 'Tap again to erase this project', () => startEmpty()),
-          confirm('Load the demo edit', 'Tap again to replace this project', async () => { await startEmpty(); await loadDemo(); })),
+        heading('Projects'), line(btn('New project', () => { this.close(); Projects.fresh(); })),
+        saved,
+        heading('No sound?'), this.soundTest(),
         note('Your project and clips are saved in this browser on this phone only. iOS can clear that storage, so export the videos you want to keep.'),
         h('claude-share'));
     });
+  },
+  /* two ways of making a beep, so a silent phone can be narrowed down */
+  soundTest() {
+    const tone = () => synth(0.6, (t) => [Math.sin(TAU * 660 * t) * 0.6 * Math.min(1, (0.6 - t) * 20)]);
+    const report = note('');
+    const show = () => {
+      const ctx = AudioEngine.ctx;
+      report.textContent = `Editor sound: ${ctx ? ctx.state : 'not started'}. Session: ${navigator.audioSession ? navigator.audioSession.type : 'default'}. Turn the volume up, then tap each button. If only one beeps, tell Claude which.`;
+    };
+    show();
+    return h('div', null, line(
+      btn('Beep A', async () => { AudioEngine.audition(tone()); await sleep(300); show(); }),
+      btn('Beep B', () => { const a = new Audio(URL.createObjectURL(wavBlob(tone()))); a.play().catch((e) => { report.textContent = 'Beep B was blocked: ' + e.message; }); })), report);
+  },
+  async fillProjects(box) {
+    let list = [];
+    try { list = (await Projects.list()).filter((x) => x.p.id !== P.id); }
+    catch (e) { return box.replaceChildren(note('Earlier projects can’t be read right now.')); }
+    if (!list.length) return box.replaceChildren(note('Earlier projects will be listed here.'));
+    box.replaceChildren(...list.map(({ key, p }) => {
+      const dur = p.clips.reduce((m, c) => Math.max(m, clipEnd(c)), 0);
+      let armed = false;
+      const del = btn('Delete', async () => {
+        if (!armed) { armed = true; del.textContent = 'Tap to confirm'; del.classList.add('danger'); return; }
+        await Projects.remove(key); this.fillProjects(box);
+      });
+      return h('div', { class: 'proj' },
+        h('div', null, h('b', null, p.name), h('small', null, `${new Date(p.updated || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${fmtTime(dur)} · ${p.clips.length} ${p.clips.length === 1 ? 'clip' : 'clips'}`)),
+        btn('Open', () => { this.close(); Projects.open(key); }), del);
+    }));
   },
   export() {
     if (!projectDuration()) return UI.toast('Add something to the timeline first');
@@ -132,11 +203,13 @@ const Modals = {
   }
 };
 
-Player.resync = function () {
-  if (!this.playing || !this.armed || !this.useCtx) return;
-  const t = this.clock();
-  this.startT = t; this.startWhen = AudioEngine.ctx.currentTime + 0.05;
-  AudioEngine.start(this.startT, this.startWhen);
+Player.resync = async function () {
+  if (!this.playing || !this.armed) return;
+  if (this.useEl) { this.pause(); return this.play(); } // the sound file has to be rendered again
+  if (!this.useCtx) return;
+  const token = this.token;
+  await AudioEngine.prepare();
+  if (token === this.token) this.begin(this.clock());
 };
 
 /* ---------- opening the saved project ---------- */
@@ -189,28 +262,40 @@ function startChoice(title, text, choices) {
     $('modalClose').hidden = true;
   });
 }
-async function openSaved() {
-  let saved;
-  try { saved = await Store.get('kv', 'project'); }
+/* Reopens the project that was open last time. A first visit starts empty. */
+async function openStorage() {
+  let keys;
+  try { keys = await Store.keys('kv'); }
   catch (e) {
-    /* We can't tell whether there is a project, so nothing may be written over it. */
-    await startChoice('Can’t open your project', 'Cutroom could not read its storage on this phone. Your saved work has not been touched. Trying again usually fixes it.',
+    /* We can't tell what is stored, so nothing may be written. */
+    await startChoice('Can’t reach your projects', 'Cutroom could not read its storage on this phone. Your saved work has not been touched. Trying again usually fixes it.',
       [['Try again', 'retry', 'primary'], ['Use without saving', 'skip']]).then((v) => { if (v === 'retry') { location.reload(); return new Promise(() => {}); } return v; });
     Saver.disable('nostore');
-    await loadDemo();
     return;
   }
-  if (saved !== undefined) {
-    let p = null;
-    try { p = readProject(saved); } catch (e) { console.warn(e); }
-    if (p) return loadProject(p);
-    const v = await startChoice('Your project is damaged', 'The saved project can’t be read. A copy of it is kept before anything new is started.',
-      [['Try again', 'retry'], ['Keep a copy and start over', 'over', 'primary']]);
-    if (v === 'retry') { location.reload(); return new Promise(() => {}); }
-    try { await Store.put('kv', 'damaged-' + Date.now(), saved); }
-    catch (e) { Saver.disable('nostore'); }
+  try {
+    if (keys.includes('project')) {
+      /* the single project of earlier versions moves into the list; the old demo is dropped */
+      const text = await Store.get('kv', 'project');
+      let p = null;
+      try { p = readProject(text); } catch (e) { await Store.put('kv', 'damaged-' + Date.now(), text); }
+      if (p && !JSON.parse(text).demo) { delete p.demo; p.stored = true; p.updated = p.updated || Date.now(); await Store.put('kv', 'project:' + p.id, JSON.stringify(p)); await Store.put('kv', 'current', p.id); }
+      await Store.del('kv', 'project');
+    }
+    const id = await Store.get('kv', 'current');
+    const text = id ? await Store.get('kv', 'project:' + id) : undefined;
+    if (text !== undefined) {
+      await loadProject(readProject(text));
+      Player.t = clamp(P.at || 0, 0, projectDuration());
+    }
+    Projects.others = (await Projects.list()).some((x) => x.p.id !== P.id);
+    cleanupStorage();
+  } catch (e) {
+    console.warn('could not reopen', e);
+    Saver.media = 'Your last project couldn’t be opened. It is still stored; try it from the project button.';
+    UI.saveState();
+    Projects.others = true;
   }
-  await loadDemo();
 }
 
 async function main() {
@@ -222,9 +307,8 @@ async function main() {
   /* only the newest open copy may save, so two tabs can't overwrite each other */
   if (navigator.locks) navigator.locks.request('cutroom-editor', { steal: true }, () => new Promise(() => {})).catch(() => Saver.disable('tab'));
   Saver.hold = true;
-  await openSaved();
+  await openStorage();
   Saver.hold = false;
-  Saver.now();
   UI.busy(null);
   UI.refresh();
   if (document.fonts) {
@@ -234,6 +318,8 @@ async function main() {
   }
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
+    Soundtrack.later();
+    if (IS_IOS && !Voice.rec && !AudioEngine.tap) AudioEngine.stale = true;
     if (!AudioEngine.tap) Player.pause(); // a real-time recording notices this itself
     Saver.now();
   });

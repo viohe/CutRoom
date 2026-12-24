@@ -35,21 +35,27 @@ async function decodeBytes(data) {
   const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 1, SR);
   return new Promise((res, rej) => { const p = ctx.decodeAudioData(data, res, rej); if (p && p.catch) p.catch(rej); });
 }
-/* whole-file decode for normal files; big or stubborn videos go through the AAC extractor */
-async function decodeAudio(blob) {
-  if (blob.size < 220 * 1024 * 1024) {
-    try { return await decodeBytes(await blob.arrayBuffer()); } catch (e) { /* try the extractor */ }
+/* Short files are decoded whole. Long or very large MP4/MOV files are only indexed here;
+   the parts in use are decoded on demand (see Segments). */
+async function openAudio(blob) {
+  let x = null;
+  try { x = await mp4AudioIndex(blob); } catch (e) { /* not an MP4, or an unusual one */ }
+  if (x && (x.duration > LAZY_SECONDS || blob.size > 220e6)) {
+    try {
+      /* peaks a minute at a time, so memory stays flat whatever the length */
+      const peaks = new Float32Array(Math.ceil(x.duration * 50) + 1);
+      for (let t = 0; t < x.duration; t += 60) {
+        const part = peaksOf(await decodeRange(blob, x, t, Math.min(x.duration, t + 60)));
+        peaks.set(part.subarray(0, peaks.length - t * 50), t * 50);
+      }
+      return { lazy: x, peaks };
+    } catch (e) { console.warn('segmented decode failed', e); }
   }
-  try {
-    const x = await mp4AudioToADTS(blob);
-    if (!x) return null;
-    const buf = await decodeBytes(await x.adts.arrayBuffer());
-    const cut = Math.round(x.prime * buf.sampleRate);
-    if (!cut || cut >= buf.length) return buf;
-    const out = new AudioBuffer({ numberOfChannels: buf.numberOfChannels, length: buf.length - cut, sampleRate: buf.sampleRate });
-    for (let ch = 0; ch < buf.numberOfChannels; ch++) out.getChannelData(ch).set(buf.getChannelData(ch).subarray(cut));
-    return out;
-  } catch (e) { return null; }
+  if (blob.size < 220e6 || !x) {
+    try { const audio = await decodeBytes(await blob.arrayBuffer()); return { audio, peaks: peaksOf(audio) }; } catch (e) { /* try the extractor */ }
+  }
+  if (!x) return null;
+  try { const audio = await decodeRange(blob, x, 0, x.duration); return { audio, peaks: peaksOf(audio) }; } catch (e) { return null; }
 }
 function peaksOf(buf, per = 50) {
   const d = buf.getChannelData(0), step = Math.max(1, Math.floor(buf.sampleRate / per));
@@ -88,11 +94,18 @@ async function loadRuntime(meta, blob) {
   if (meta.kind === 'image') {
     const im = new Image(); im.src = rt.url; await im.decode();
     const k = Math.min(1, 2160 / Math.max(im.naturalWidth, im.naturalHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
-    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-    rt.img = c; meta.width = c.width; meta.height = c.height;
-    rt.thumbs = [{ t: 0, src: thumbCanvas(c, c.width, c.height) }];
+    let pic = im;
+    if (k < 1) {
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      const small = await new Promise((r) => c.toBlob(r, /png|gif|webp/.test(blob.type) ? 'image/png' : 'image/jpeg', 0.93));
+      c.width = c.height = 0;
+      URL.revokeObjectURL(rt.url); rt.url = URL.createObjectURL(small);
+      pic = new Image(); pic.src = rt.url; await pic.decode();
+    }
+    rt.img = pic; meta.width = pic.naturalWidth; meta.height = pic.naturalHeight;
+    rt.thumbs = [{ t: 0, src: thumbCanvas(pic, meta.width, meta.height) }];
   } else {
     if (meta.kind === 'video' && !meta.duration) {
       const v = makeVideo(rt.url); await waitMeta(v);
@@ -101,10 +114,10 @@ async function loadRuntime(meta, blob) {
       v.removeAttribute('src'); v.load();
       if (!meta.width) throw new Error('no picture found in this video');
     }
-    rt.audio = await decodeAudio(blob);
-    if (rt.audio) { rt.peaks = peaksOf(rt.audio); if (meta.kind === 'audio') meta.duration = rt.audio.duration; }
+    const found = await openAudio(blob);
+    if (found) { Object.assign(rt, found); if (meta.kind === 'audio') meta.duration = rt.lazy ? rt.lazy.duration : rt.audio.duration; }
     else if (meta.kind === 'audio') throw new Error('this audio format can’t be decoded here');
-    meta.hasAudio = !!rt.audio;
+    meta.hasAudio = !!found;
   }
   MEDIA.set(meta.id, rt);
   if (meta.kind === 'video') queueThumbs(rt, meta);
@@ -194,68 +207,3 @@ const SFX = {
   tapestop: ['Tape stop', 'Slow to a halt', () => { let ph = 0; return synth(1.1, (t) => { const k = Math.max(0, 1 - t / 1.1); ph += TAU * 220 * k * k / SR; return [(Math.sin(ph) + 0.5 * Math.sin(ph * 2) + 0.3 * Math.sin(ph * 3)) * 0.4 * Math.min(1, k * 3)]; }); }],
   heart: ['Heartbeat', 'Tension', () => synth(2, (t) => { const u = t % 1; const b = (x) => (x >= 0 ? Math.sin(TAU * 55 * x) * Math.exp(-x * 18) : 0); return [(b(u) + b(u - 0.25) * 0.7) * 0.95]; })]
 };
-
-function demoBeat(bpm = 120, bars = 8) {
-  const beat = 60 / bpm, dur = beat * 4 * bars, r = rng(23), hp = svf(), cl = svf();
-  const notes = [55, 55, 65.4, 49];
-  let kph = 0, bph = 0;
-  return synth(dur, (t) => {
-    const b = t / beat, i = Math.floor(b), u = (b - i) * beat, bar = Math.floor(i / 4);
-    if (u < 1 / SR) kph = 0;
-    kph += TAU * (45 + 110 * Math.exp(-u * 30)) / SR;
-    const drop = bar >= 2;
-    const kick = Math.sin(kph) * Math.exp(-u * 11) * (i % 4 === 0 ? 0.95 : 0.8);
-    const n = r() * 2 - 1;
-    const clap = i % 2 === 1 ? cl(n, 1800, 0.6).band * Math.exp(-u * 18) * 0.7 : 0;
-    const hu = (t % (beat / 2));
-    const hat = hp(n, 7000, 0.8).high * Math.exp(-hu * 60) * (drop ? 0.16 : 0.08);
-    bph += TAU * notes[bar % 4] / SR;
-    const bass = Math.tanh(3 * Math.sin(bph)) * (drop ? 0.22 : 0.12) * Math.min(1, u * 8);
-    const stab = drop && i % 4 === 2 ? (Math.sin(TAU * 440 * t) + Math.sin(TAU * 523 * t) + Math.sin(TAU * 659 * t)) * 0.05 * Math.exp(-u * 8) : 0;
-    const base = kick + clap + bass;
-    return [(base + hat * 0.8 + stab) * 0.8, (base + hat * 1.2 + stab) * 0.8];
-  });
-}
-
-/* ---------- demo pictures ---------- */
-function demoScene(i) {
-  const W = 1080, H = 1920, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d'), r = rng(100 + i);
-  const grad = (stops) => { const l = g.createLinearGradient(0, 0, 0, H); stops.forEach((s, k) => l.addColorStop(k / (stops.length - 1), s)); g.fillStyle = l; g.fillRect(0, 0, W, H); };
-  const hill = (y, amp, col) => { g.fillStyle = col; g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += 60) g.lineTo(x, y + Math.sin(x / 170 + y) * amp + r() * amp * 0.6); g.lineTo(W, H); g.fill(); };
-  if (i === 0) { grad(['#2b1055', '#d1495b', '#ffb347']); g.fillStyle = '#ffe9a8'; g.beginPath(); g.arc(W / 2, 1020, 230, 0, TAU); g.fill(); hill(1250, 70, '#5b2a5e'); hill(1450, 90, '#2d1440'); hill(1700, 60, '#14081f'); }
-  if (i === 1) { grad(['#050b2e', '#16265c', '#44337a']); for (let x = 0; x < W; x += 130) { const bh = 500 + r() * 900; g.fillStyle = '#080c1c'; g.fillRect(x + 6, H - bh, 118, bh); for (let y = H - bh + 30; y < H - 40; y += 56) for (let k = 0; k < 3; k++) if (r() > 0.55) { g.fillStyle = r() > 0.7 ? '#5ef2ff' : '#ffd36b'; g.fillRect(x + 24 + k * 32, y, 16, 26); } } }
-  if (i === 2) { grad(['#aee2ff', '#3b9ad9', '#06345c']); for (let k = 0; k < 14; k++) { g.strokeStyle = `rgba(255,255,255,${0.12 + k * 0.035})`; g.lineWidth = 4 + k; g.beginPath(); for (let x = 0; x <= W; x += 20) { const y = 850 + k * 80 + Math.sin(x / (60 + k * 9) + k) * (10 + k * 3); x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); } }
-  if (i === 3) { grad(['#12002f', '#5a0a6b', '#ff2e88', '#12002f']); g.strokeStyle = '#41f0ff'; g.lineWidth = 4; for (let k = -12; k <= 12; k++) { g.beginPath(); g.moveTo(W / 2 + k * 30, 1300); g.lineTo(W / 2 + k * 260, H); g.stroke(); } for (let y = 1300, s = 14; y < H; y += s, s *= 1.28) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); } const s = g.createLinearGradient(0, 600, 0, 1200); s.addColorStop(0, '#ffe66d'); s.addColorStop(1, '#ff3d7f'); g.fillStyle = s; g.beginPath(); g.arc(W / 2, 950, 320, 0, TAU); g.fill(); }
-  if (i === 4) { grad(['#d9f2e6', '#7fb9a2', '#1d4d3f']); for (let row = 0; row < 4; row++) { g.fillStyle = ['#5d9b84', '#3f7a66', '#245747', '#0f332a'][row]; for (let k = 0; k < 11; k++) { const x = k * 115 + r() * 70 - 40, y = 1100 + row * 230 + r() * 60, s = 130 + row * 35; g.beginPath(); g.moveTo(x, y - s * 2.200); g.lineTo(x + s * 0.7, y + 60); g.lineTo(x - s * 0.7, y + 60); g.fill(); } g.fillRect(0, 1140 + row * 230, W, H); } }
-  if (i === 5) { grad(['#10131f', '#1f2a44']); for (let k = 0; k < 90; k++) { g.fillStyle = `hsla(${r() * 360},85%,62%,${0.2 + r() * 0.45})`; g.beginPath(); g.arc(r() * W, r() * H, 20 + r() * 150, 0, TAU); g.fill(); } }
-  return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
-}
-
-async function buildDemo() {
-  P = newProject('Demo montage', '9:16'); P.demo = true;
-  const names = ['Sunset', 'City', 'Ocean', 'Retro', 'Forest', 'Lights'];
-  const imgs = [];
-  for (let i = 0; i < 6; i++) imgs.push(await addAsset(await demoScene(i), names[i] + '.jpg', 'image'));
-  const music = await addAsset(wavBlob(demoBeat()), 'Demo beat 120.wav', 'audio');
-  const moves = [[1, 1.18], [1.2, 1], [1, 1.15], [1.15, 1.02], [1, 1.2], [1.2, 1]];
-  const trans = [null, 'flash', 'whipLeft', 'zoomIn', 'glitch', 'spin', null, 'flash'];
-  let t = 0;
-  for (let k = 0; k < 8; k++) {
-    const dur = 2, m = moves[k % 6];
-    const c = makeClip({ assetId: imgs[k % 6].id, start: t, dur });
-    c.kf.scale = [{ t: 0, v: m[0], e: 'easeOut' }, { t: dur, v: m[1], e: 'linear' }];
-    if (trans[k]) c.trIn = { type: trans[k], d: 0.4 };
-    if (k >= 4) c.fx.push(makeFx('punch'));
-    if (k === 4 || k === 5) c.fx.push(makeFx('rgb'));
-    P.clips.push(c); t += dur;
-  }
-  P.clips.push(makeClip({ trackId: 'a1', assetId: music.id, start: 0, dur: Math.min(16, music.duration), fadeOut: 0.8 }));
-  for (let x = 0; x < 16; x += 0.5) P.markers.push({ t: x, kind: 'beat' });
-  P.clips.push(makeClip({ type: 'text', trackId: 'v2', start: 0.2, dur: 3.6, animIn: 'letters', animOut: 'zoomOut', text: textPreset('impact', 'DROP THE\nBEAT') }));
-  P.clips.push(makeClip({ type: 'text', trackId: 'v2', start: 8, dur: 3, animIn: 'pop', animOut: 'fade', y: 0.28, text: textPreset('youtube', 'NEXT LEVEL') }));
-  const adj = makeClip({ type: 'adjust', trackId: 'v3', start: 0, dur: 16 });
-  const look = makeFx('look'); look.p.amount = 0.45; const vig = makeFx('vignette');
-  adj.fx.push(look, vig); P.clips.push(adj);
-}
-

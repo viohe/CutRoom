@@ -264,15 +264,15 @@ class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return target;
   }
-  upload(key, el, always) {
+  upload(key, el, always, stamp) {
     const gl = this.gl;
     let t = this.texs.get(key);
     if (!t) { t = { tex: this.newTex(), ready: false }; this.texs.set(key, t); }
     else if (!always) return t;
-    if (el) {
+    if (el && !(stamp && t.ready && t.stamp === stamp)) {
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el); t.ready = true; } catch (e) { /* frame not decodable yet */ }
+      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el); t.ready = true; t.stamp = stamp; } catch (e) { /* frame not decodable yet */ }
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     }
     return t;
@@ -324,7 +324,7 @@ class Renderer {
     } else if (clip.type === 'media') {
       const s = getSource(clip);
       if (s) {
-        const u = this.upload(s.key, s.el, s.dynamic);
+        const u = this.upload(s.key, s.el, s.dynamic, s.stamp);
         if (u.ready && s.w) {
           const k = (clip.fit === 'contain' ? Math.min : Math.max)(W / s.w, H / s.h);
           tex = u.tex; size = [s.w * k, s.h * k];

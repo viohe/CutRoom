@@ -187,17 +187,24 @@ function localOfSource(c, st) {
   for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (srcOffset(c, m) < off) lo = m; else hi = m; }
   return lo;
 }
+/* beats of an asset's sound. Long files are only analysed over from..to; times are relative to `from`. */
+async function beatsOf(assetId, from, to) {
+  const rt = MEDIA.get(assetId);
+  if (!rt.lazy) return { ...detectBeats(rt.audio), from: 0 };
+  const end = Math.min(rt.lazy.duration, to, from + 600);
+  return { ...detectBeats(await decodeRange(rt.blob, rt.lazy, from, end)), from };
+}
 async function findBeats() {
   const c = beatSource();
   if (!c) return UI.toast('Add a song first (Music)');
   UI.busy('Listening for the beat');
   await sleep(50);
-  const { bpm, beats } = detectBeats(MEDIA.get(c.assetId).audio);
+  const { bpm, beats, from } = await beatsOf(c.assetId, c.srcIn, c.srcIn + srcLen(c));
   UI.busy(null);
   if (!beats.length) return UI.toast('No steady beat found');
   edit(() => {
     P.markers = P.markers.filter((m) => m.kind !== 'beat');
-    for (const st of beats) { const lt = localOfSource(c, st); if (lt !== null && lt < c.dur) P.markers.push({ t: c.start + lt, kind: 'beat' }); }
+    for (const st of beats) { const lt = localOfSource(c, st + from); if (lt !== null && lt < c.dur) P.markers.push({ t: c.start + lt, kind: 'beat' }); }
     P.markers.sort((a, b) => a.t - b.t);
   });
   UI.toast(`About ${bpm} BPM. ${P.markers.length} beats marked.`);
@@ -281,7 +288,7 @@ async function buildMontage() {
   if (!song) return UI.toast('Add a song first');
   UI.busy('Listening for the beat');
   await sleep(50);
-  const { bpm, beats } = detectBeats(MEDIA.get(song.id).audio);
+  const { bpm, beats } = await beatsOf(song.id, 0, song.duration);
   if (beats.length < 4) { UI.busy(null); return UI.toast('No steady beat found in that song'); }
   UI.busy('Cutting to the beat');
   await sleep(30);
@@ -299,7 +306,7 @@ async function buildMontage() {
     sourceStarts(a, mine.map((s) => Math.min(a.duration, s.dur * avg)), MONT.moments === 'loud').forEach((v, j) => { mine[j].srcIn = v; });
   }
   pushUndo();
-  P.ripple = true; P.demo = false; P.clips = [];
+  P.ripple = true; P.clips = [];
   P.markers = [...P.markers.filter((m) => m.kind === 'user'), ...beats.filter((t) => t < total).map((t) => ({ t, kind: 'beat' }))].sort((a, b) => a.t - b.t);
   for (const s of segs) {
     const c = makeClip({ assetId: s.asset.id, trackId: mainTrack().id, start: s.a, dur: s.dur });
@@ -365,11 +372,7 @@ const PANELS = {
     if (media.length) b.append(heading('In this project. Tap to add again'), mediaGrid(media, (a) => { edit(() => addMainClip(a)); UI.toast('Added to the end of the main track'); }));
   } },
   music: { title: 'Music', render(b) {
-    b.append(line(btn('Choose a song or video', () => UI.pick('fileAudio', 'music'), 'primary'), btn('Add demo beat', async () => {
-      UI.busy('Making a beat'); await sleep(30);
-      const meta = await addAsset(wavBlob(demoBeat()), 'Demo beat 120', 'audio');
-      UI.busy(null); edit(() => addAudioClip(meta, { start: 0 }));
-    })), note('Pick an MP3 or M4A from Files, or a video to use its sound. Apple Music songs are locked and won’t open.'));
+    b.append(line(btn('Choose a song or video', () => UI.pick('fileAudio', 'music'), 'primary')), note('Pick an MP3 or M4A from Files, or a video to use its sound. Apple Music songs are locked and won’t open.'));
     const songs = assetList('audio');
     if (songs.length) b.append(heading('In this project'), h('div', { class: 'list' }, songs.map((a) => h('button', { class: 'item', onclick: () => { edit(() => addAudioClip(a)); UI.toast('Added at the white line'); } }, h('div', null, h('b', null, a.name), h('span', null, fmtTime(a.duration)))))));
   } },

@@ -62,7 +62,6 @@ async function importFiles(files, role) {
   if (!added) return;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (wasEmpty && firstVisual && !role.startsWith('library')) P.aspect = firstVisual.width > firstVisual.height ? '16:9' : firstVisual.width < firstVisual.height ? '9:16' : '1:1';
-  P.demo = false;
   if (snapshot() !== before) pushHistory(before);
   changed();
 }
@@ -86,15 +85,11 @@ const UI = {
     $('btnProject').onclick = () => Modals.project();
     $('btnAspect').onclick = () => Modals.project();
     $('btnExport').onclick = () => Modals.export();
+    Help.init();
+    $('btnHelp').onclick = () => Help.open();
     $('sheetClose').onclick = () => this.closePanel();
     $('modalClose').onclick = () => Modals.close();
-    $('btnOwn').onclick = () => {
-      /* the demo may have been edited: ask once before throwing that away */
-      const b = $('btnOwn');
-      if (hist.undo.length && !b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to replace demo'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Use my clips'; }, 4000); return; }
-      delete b.dataset.armed; b.textContent = 'Use my clips';
-      startEmpty(); this.pick('fileMedia', 'main');
-    };
+    $('btnRecent').onclick = () => Modals.project();
     $('saveAct').onclick = () => {
       if (Saver.off === 'tab') location.reload();
       else if (Saver.problem) Saver.now();
@@ -121,7 +116,7 @@ const UI = {
     $('btnUndo').disabled = !hist.undo.length;
     $('btnRedo').disabled = !hist.redo.length;
     $('emptyHint').hidden = P.clips.length > 0;
-    $('demoBanner').hidden = !P.demo || !P.clips.length;
+    $('btnRecent').hidden = !Projects.others;
     this.refreshTimeline(); this.follow(); this.toolbar(); this.renderPanel(); this.updateTime();
     for (const id of Player.r.texts.keys()) if (!clipById(id)) {
       Player.r.texts.delete(id);
