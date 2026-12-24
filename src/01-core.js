@@ -49,7 +49,8 @@ const ICONS = {
   chat: 'M12 4a8 8 0 1 1-4.200 14.800L4 20l1.200-3.800A8 8 0 0 1 12 4zM12 9v6M9 12h6', close: 'M6 6l12 12M18 6L6 18', more: 'M6 12h.01M12 12h.01M18 12h.01',
   unmark: 'M6 21V4h12l-3 4 3 4H6M14 16l5 5M19 16l-5 5', link: 'M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h18', slip: 'M4 6h16v12H4zM9 9l-3 3 3 3M15 9l3 3-3 3',
   learn: 'M12 4L2 9l10 5 10-5zM6 11.500V17c3 2.500 9 2.500 12 0v-5.500M22 9v6', check: 'M5 12.500l4.500 4.500L19 7.500', mail: 'M3 6h18v12H3zM3 7l9 7 9-7', out: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
-  layout: 'M4 4h16v16H4zM4 10h16M10 10v10', help: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 .900-1 1.700M12 17h.01'
+  layout: 'M4 4h16v16H4zM4 10h16M10 10v10', share: 'M12 15V3M8 7l4-4 4 4M8 11H5v10h14V11h-3', open: 'M9 5H5v14h14v-4M13 5h6v6M19 5l-8 8', add: 'M4 4h16v16H4zM12 8v8M8 12h8',
+  help: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 .900-1 1.700M12 17h.01'
 };
 function icon(name, filled) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
