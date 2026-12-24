@@ -141,16 +141,18 @@ const Home = {
   me() {
     const a = Account.me || { email: '', joined: Date.now() };
     const row = (ic, label, fn, value, cls) => h('button', { class: 'arow' + (cls ? ' ' + cls : ''), onclick: fn }, icon(ic), h('span', null, label), value instanceof Node ? value : value ? h('small', null, value) : null);
-    const people = h('small', null, '…'), users = h('div', { class: 'arow still', hidden: true }, icon('user'), h('span', null, 'People signed up'), people);
-    Account.count().then((n) => { if (n !== null) { people.textContent = n.toLocaleString(); users.hidden = false; } });
+    /* only the owner's phone gets these numbers */
+    const people = h('div', { class: 'stats', hidden: true });
+    Account.count().then((n) => { if (!n) return; people.replaceChildren(...[['People signed up', n.total], ['Used it this month', n.month], ['New today', n.today]].filter((x) => x[1] !== undefined).map(([k, v]) => h('div', null, h('b', null, v.toLocaleString()), h('span', null, k)))); people.hidden = false; });
     const space = h('small', null, '');
     if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { space.textContent = e.usage > 1e9 ? (e.usage / 1e9).toFixed(1) + ' GB' : Math.round((e.usage || 0) / 1e6) + ' MB'; }).catch(() => {});
     return [
       h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
-      h('div', { class: 'agroup' }, users, row('learn', 'Learn CutRoom', () => Learn.all()), row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
+      people,
+      h('div', { class: 'agroup' }, Site.on && !Site.installed() && (IS_IOS || Site.prompt) ? row('add', 'Put CutRoom on your Home Screen', () => Account.install()) : null, row('learn', 'Learn CutRoom', () => Learn.all()), row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
         h('div', { class: 'arow still' }, icon('folder'), h('span', null, 'Space used on this phone'), space)),
       h('div', { class: 'agroup' }, row('out', 'Log out', () => Account.logout()),
-        row('trash', 'Delete account', () => Sheet.ask({ title: 'Delete your account?', sub: 'Your email is erased. Projects on this phone stay until you delete them.', yes: 'Delete account', fn: () => Account.remove() }), null, 'red')),
+        row('trash', 'Delete account', () => Sheet.ask({ title: 'Delete your account?', sub: 'You are removed from the count. Projects on this phone stay until you delete them.', yes: 'Delete account', fn: () => Account.remove() }), null, 'red')),
       note('Projects are saved on this phone. Export the videos you want to keep.')];
   }
 };

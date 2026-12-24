@@ -15,7 +15,9 @@ A single-page video editor, built for iPhone Safari. No framework and no build t
 - `window.CR_SITE` exists only on the website; `window.claude` only inside Claude. Accounts, saving files and the AI check these.
 
 ## Accounts
-Supabase Auth, email and password. The key in `build.py` is the public kind. The functions `user_count()` (owners only, listed in `private.owners`) and `delete_me()` are the only things the database offers.
+One step: type an email, tap Continue. There is no password and nothing is verified, because nothing private sits behind an account; it exists to count people.
+On the website, `Site.call` reaches three database functions: `join_app(email, device)`, `leave_app(device)` and `member_stats(device)`. Emails and phone codes are stored only as one-way scrambles in `private.members`. `member_stats` answers only phones listed in `private.owner_devices`. The key in `build.py` is the public kind.
+Inside Claude the same screen uses the artifact's own private storage.
 Projects and videos never leave the phone (IndexedDB, `Store` and `Files`).
 
 ## Working on it

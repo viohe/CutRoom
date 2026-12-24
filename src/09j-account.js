@@ -1,43 +1,32 @@
-/* ---------- the public website: Supabase accounts, updates, saving straight to Photos ----------
+/* ---------- the public website: accounts, updates, installing ----------
    window.CR_SITE is only there in the website build (see build.py). The key in it is the public
-   kind: it can sign people up and in, and nothing else. */
+   kind. The database offers three things: join_app, leave_app and member_stats. It keeps emails
+   and phone codes only as one-way scrambles, so nobody can read them back. */
 const Site = {
   get on() { return !!window.CR_SITE; },
-  ses: null,
-  async call(path, body, token) {
-    const { url, key } = window.CR_SITE;
-    let r;
-    try { r = await fetch(url + path, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body || {}) }); }
-    catch (e) { throw Object.assign(new Error('offline'), { code: 'offline' }); }
-    const text = await r.text();
-    let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch (e) { /* not json */ }
-    if (!r.ok) throw Object.assign(new Error((data && (data.msg || data.message || data.error_description)) || 'error ' + r.status), { code: (data && (data.error_code || data.code)) || r.status, status: r.status });
-    return data;
+  async call(name, body) {
+    const { url, key } = window.CR_SITE, stop = new AbortController(), timer = setTimeout(() => stop.abort(), 15000);
+    try {
+      const r = await fetch(`${url}/rest/v1/rpc/${name}`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: stop.signal });
+      const text = await r.text(), data = text ? JSON.parse(text) : null;
+      if (!r.ok) throw Object.assign(new Error((data && data.message) || 'error ' + r.status), { status: r.status });
+      return data;
+    } finally { clearTimeout(timer); }
   },
-  keep(s) {
-    this.ses = s && s.access_token ? { a: s.access_token, r: s.refresh_token, until: Date.now() + (s.expires_in || 3600) * 1000 } : null;
-    try { if (this.ses) localStorage.setItem('cr.session', JSON.stringify(this.ses)); else localStorage.removeItem('cr.session'); } catch (e) { /* optional */ }
+  /* a random code that stands for this phone */
+  async device() {
+    if (this.code) return this.code;
+    try { this.code = localStorage.getItem('cr.device'); } catch (e) { /* fall through */ }
+    if (!this.code) { try { this.code = await Store.get('kv', 'device'); } catch (e) { /* no storage */ } }
+    if (!this.code) this.code = Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('cr.device', this.code); } catch (e) { /* optional */ }
+    Store.put('kv', 'device', this.code).catch(() => {});
+    return this.code;
   },
-  async token() {
-    if (!this.ses) { try { this.ses = JSON.parse(localStorage.getItem('cr.session')); } catch (e) { /* none */ } }
-    if (!this.ses) return null;
-    if (this.ses.until - Date.now() < 60000) {
-      try { this.keep(await this.call('/auth/v1/token?grant_type=refresh_token', { refresh_token: this.ses.r })); }
-      catch (e) { if (e.status >= 400 && e.status < 500) this.keep(null); return null; }
-    }
-    return this.ses.a;
-  },
-  async rpc(name) {
-    const t = await this.token();
-    if (!t) throw Object.assign(new Error('not signed in'), { code: 'signed_out' });
-    return this.call('/rest/v1/rpc/' + name, {}, t);
-  },
-  why(e) {
-    return ({ offline: 'Can’t reach the internet. Check your connection and try again.', user_already_exists: 'There is already an account with that email. Log in instead.', email_exists: 'There is already an account with that email. Log in instead.',
-      invalid_credentials: 'That email and password don’t match.', weak_password: 'Choose a longer password, with letters and numbers.', email_address_invalid: 'That email address doesn’t work. Check the spelling.',
-      email_not_confirmed: 'Open the email we sent you and tap the link, then log in here.', over_request_rate_limit: 'Too many tries. Wait a few minutes and try again.', over_email_send_rate_limit: 'Sign-ups are busy right now. Try again in a little while.' })[e.code] || 'That didn’t work. Try again in a moment.';
-  },
+  /* running from its own icon, not in a browser tab */
+  installed: () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches,
+  /* pages opened inside other apps can't be put on the Home Screen */
+  inside: () => (/Instagram|FBAN|FBAV|TikTok|musical_ly|Snapchat|Twitter|Line\//i.test(navigator.userAgent) || (IS_IOS && !/Safari\//.test(navigator.userAgent))),
   /* a newer version is put on the same address; it is offered on the home screen, never forced mid-edit */
   watch() {
     if (!this.on) return;
@@ -88,7 +77,15 @@ const Account = {
     return this.link;
   },
   async sync() {
-    if (Site.on || !this.me || this.me.synced) return;
+    if (Site.on) {
+      /* once a day, so the owner can see how many people still use it */
+      const today = new Date().toISOString().slice(0, 10);
+      if (!this.me || this.me.day === today) return;
+      try { await Site.call('join_app', { email: this.me.email, device: await Site.device() }); this.me.day = today; this.keep(); }
+      catch (e) { Loader.note('account: ' + e.message); }
+      return;
+    }
+    if (!this.me || this.me.synced) return;
     const c = await this.cloud();
     if (!c || !this.me) return;
     try {
@@ -100,78 +97,73 @@ const Account = {
   },
   /* how many people have signed up; only the owner may ask */
   async count() {
-    if (Site.on) { try { return await Site.rpc('user_count'); } catch (e) { return null; } }
+    if (Site.on) { try { return await Site.call('member_stats', { device: await Site.device() }); } catch (e) { return null; } }
     const c = await this.cloud();
     if (!c || !await c.user.isOwner()) return null;
-    try { return (await c.db.collection('members').get()).size; } catch (e) { return null; }
+    try { return { total: (await c.db.collection('members').get()).size }; } catch (e) { return null; }
   },
   init() {
+    window.addEventListener('online', () => this.sync());
     if (this.me) { this.sync(); return; }
-    this.show('new');
+    if (Site.on && !Site.installed() && !this.skipped() && (IS_IOS || Site.prompt)) return this.install();
+    this.show();
     if (!Site.on) this.cloud(); // warmed up while the form is filled in
   },
-  show(mode) {
+  skipped() { try { return !!localStorage.getItem('cr.noinstall'); } catch (e) { return false; } },
+  /* first visit on a phone: the Home Screen version keeps projects safe and opens full screen */
+  install() {
+    const box = $('auth'), step = (n, ic, text) => h('li', null, h('i', null, icon(ic)), h('span', null, text));
+    box.hidden = false;
+    const later = () => { try { localStorage.setItem('cr.noinstall', '1'); } catch (e) { /* optional */ } this.show(); };
+    const steps = Site.inside() ? [step(1, 'more', 'Tap the menu in this app (••• or the compass)'), step(2, 'open', 'Choose “Open in Safari”'), step(3, 'check', 'Come back to this page there')]
+      : [step(1, 'share', ['Tap ', h('b', null, 'Share'), ' in Safari. If you don’t see it, tap ••• first']), step(2, 'add', ['Choose ', h('b', null, 'Add to Home Screen'), ', then ', h('b', null, 'Add')]), step(3, 'check', ['Open ', h('b', null, 'CutRoom'), ' from your Home Screen'])];
+    box.replaceChildren(h('div', { class: 'gut ain' }, logo(), h('h1', null, Site.inside() ? 'Open CutRoom in Safari' : 'Put CutRoom on your Home Screen'),
+      h('p', { class: 'note' }, Site.inside() ? 'This app’s built-in browser can’t install it or keep your projects.' : 'It opens full screen, works without internet, and keeps your projects safe.'),
+      Site.prompt ? btn('Install CutRoom', async () => { const p = Site.prompt; Site.prompt = null; p.prompt(); await p.userChoice.catch(() => {}); this.show(); }, 'primary') : h('ol', { class: 'steps' }, steps),
+      btn('Not now, use it here', later, 'ghost')));
+  },
+  /* new or coming back, it is the same single step */
+  show() {
     const box = $('auth');
     box.hidden = false;
-    const fresh = mode === 'new';
-    const input = h('input', { type: 'email', id: 'authEmail', placeholder: 'you@example.com', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: 'false', 'aria-label': 'Email' });
-    const pass = Site.on ? h('input', { type: 'password', id: 'authPass', placeholder: fresh ? 'At least 8 characters' : 'Your password', autocomplete: fresh ? 'new-password' : 'current-password', 'aria-label': 'Password' }) : null;
+    const input = h('input', { type: 'email', id: 'authEmail', name: 'email', placeholder: 'you@example.com', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', 'aria-label': 'Email' });
     const msg = h('p', { class: 'amsg', role: 'alert' });
-    const go = h('button', { class: 'primary', type: 'submit' }, fresh ? 'Create account' : 'Log in');
-    const say = (t) => { msg.textContent = t; go.disabled = false; };
+    let sure = '';
     const form = h('form', { novalidate: '', onsubmit: async (e) => {
       e.preventDefault();
       const email = input.value.trim().toLowerCase();
-      if (!this.valid(email)) return say('Enter a full email address, like you@example.com');
-      if (pass && pass.value.length < 8) return say(fresh ? 'Choose a password with at least 8 characters' : 'Passwords have at least 8 characters');
-      go.disabled = true; msg.textContent = '';
-      if (pass) {
-        try {
-          const s = await Site.call(fresh ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password', { email, password: pass.value });
-          if (!s || !s.access_token) { this.show('in'); $('auth').querySelector('.amsg').textContent = 'Almost there. Open the email we sent you, tap the link, then log in here.'; return; }
-          Site.keep(s);
-          this.me = { email, joined: Date.parse(s.user && s.user.created_at) || Date.now() };
-        } catch (err) { return say(Site.why(err)); }
-      } else if (!fresh) {
-        const known = await this.known();
-        if (known === undefined) return say('Accounts can’t be reached right now. Check your connection and try again.');
-        if (!known || known.email !== email) return say('No account with that email. Check the spelling, or create one.');
-        this.me = { ...known, synced: true };
-      } else this.me = { email, joined: Date.now() };
+      if (!this.valid(email)) { msg.textContent = 'Enter your full email address, like you@example.com'; return; }
+      const better = this.typo(email);
+      if (better && sure !== email) { sure = email; msg.replaceChildren('Did you mean ', btn(better, () => { input.value = better; msg.textContent = ''; form.requestSubmit(); }, 'link'), '? If not, tap Continue again.'); return; }
       input.blur();
+      this.me = { email, joined: Date.now() };
       await this.keep();
       box.hidden = true; box.replaceChildren();
       if (Home.open) Home.render(Home.tab);
-      this.sync();
-    } }, h('label', { for: 'authEmail' }, 'Email'), input, pass ? h('label', { for: 'authPass' }, 'Password') : null, pass, msg, go);
-    box.replaceChildren(h('div', { class: 'gut ain' }, logo(), h('h1', null, fresh ? 'Create your account' : 'Welcome back'), h('p', { class: 'note' }, fresh ? 'Sign up with your email to start editing.' : 'Log in with the email you signed up with.'), form,
-      btn(fresh ? 'I already have an account' : 'Create a new account', () => this.show(fresh ? 'in' : 'new'), 'ghost'),
-      h('p', { class: 'note small' }, Site.on ? ['Your email is only used to log you in. Your videos never leave your phone. ', h('a', { href: 'privacy.html' }, 'Privacy')] : 'Your email stays private to you. CutRoom only counts how many people have signed up.')));
+      this.sync(); // the app never waits for this
+    } }, h('label', { for: 'authEmail' }, 'Your email'), input, msg, h('button', { class: 'primary', type: 'submit' }, 'Continue'));
+    box.replaceChildren(h('div', { class: 'gut ain' }, logo(), h('h1', null, 'Welcome to CutRoom'), h('p', { class: 'note' }, 'Enter your email to start. There is no password to remember.'), form,
+      h('p', { class: 'note small' }, Site.on ? ['Your email is scrambled before it is saved, so nobody can read it. It only counts you as one person. Your videos never leave your phone. ', h('a', { href: 'privacy.html' }, 'Privacy')] : 'Your email stays private to you. CutRoom only counts how many people have signed up.')));
   },
-  /* the account already stored for this person: undefined when it can't be looked up */
-  async known() {
-    let left = null;
-    try { left = JSON.parse(localStorage.getItem('cr.left')); } catch (e) { /* none */ }
-    if (left) return left;
-    const c = await Promise.race([this.cloud(), sleep(12000).then(() => undefined)]);
-    if (!c) return undefined;
-    try { const s = await c.mine.get(); return s.exists ? s.data() : null; } catch (e) { return undefined; }
+  /* gmial.com and friends */
+  typo(email) {
+    const [name, host] = email.split('@'), known = ['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'aol.com', 'live.com', 'msn.com', 'proton.me', 'comcast.net'];
+    if (known.includes(host)) return '';
+    const far = (a, b) => { let row = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; } return row[b.length]; };
+    const best = known.map((k) => [far(host, k), k]).sort((a, b) => a[0] - b[0])[0];
+    return best[0] <= 2 && host.length >= 6 ? name + '@' + best[1] : '';
   },
   async forget() {
     this.me = null;
     try { localStorage.removeItem('cr.account'); } catch (e) { /* optional */ }
     try { await Store.del('kv', 'account'); } catch (e) { /* optional */ }
   },
-  async logout() {
-    if (Site.on) { const t = await Site.token(); if (t) Site.call('/auth/v1/logout', {}, t).catch(() => {}); Site.keep(null); await this.forget(); return this.show('in'); }
-    try { localStorage.setItem('cr.left', JSON.stringify(this.me)); } catch (e) { /* optional */ }
-    await this.forget(); this.show('in');
-  },
+  async logout() { await this.forget(); this.show(); },
   async remove() {
     if (Site.on) {
-      try { await Site.rpc('delete_me'); }
-      catch (e) { if (e.code === 'signed_out') { UI.toast('Log in again first, then delete your account.'); return this.logout(); } return UI.toast('The account couldn’t be deleted. Check your connection and try again.'); }
-      Site.keep(null); await this.forget(); this.show('new');
+      try { await Site.call('leave_app', { device: await Site.device() }); }
+      catch (e) { return UI.toast('The account couldn’t be deleted. Check your connection and try again.'); }
+      await this.forget(); this.show();
       return UI.toast('Account deleted. Your projects are still on this phone.');
     }
     const c = await Promise.race([this.cloud(), sleep(8000).then(() => null)]);
@@ -179,8 +171,7 @@ const Account = {
       if (!c) return UI.toast('Accounts can’t be reached right now, so nothing was deleted. Try again when you’re online.');
       try { await c.mine.delete(); await c.db.doc('members/' + c.id).delete(); } catch (e) { return UI.toast('The account couldn’t be deleted. Try again in a moment.'); }
     }
-    try { localStorage.removeItem('cr.left'); } catch (e) { /* optional */ }
-    await this.forget(); this.show('new');
+    await this.forget(); this.show();
     UI.toast('Account deleted. Your projects are still on this phone.');
   }
 };
