@@ -1,11 +1,32 @@
 /* ---------- Ask AI: questions about CutRoom, answered by Claude ----------
    GUIDE is the only thing the assistant knows about the app: keep it in step with the screens. */
 const TPL_NAMES = () => 'Velocity edit, Cinematic travel, Hype reel, Home video, Dream, Black and white, YouTube opener, Photo memories';
+/* the community is only on the website; the copy inside Claude is the editor by itself */
+const GUIDE_TABS = window.CR_SITE ? 'Edit, Templates, Feed (videos people posted), AI (this assistant; the menu button at its top left lists earlier chats), Inbox (messages and activity), Me (your profile, with Settings behind the gear). "See all" beside Your projects opens the Library (Projects, Videos and photos, Sounds).'
+  : 'Edit, Templates, AI (this assistant; the menu button at its top left lists earlier chats), Library (Projects, Videos and photos, Sounds), Me (account, storage used, No sound?, Report a problem, Log out, Delete account).';
+const GUIDE_PEOPLE = window.CR_SITE ? `
+THE COMMUNITY
+- Feed tab: posted videos, one at a time. Swipe up for the next. "For you" is everyone, "Following" is people you follow. Tap to pause, double-tap to like. Buttons on the right: like, comments, repost, save, share, and three dots (Not interested, Report, Block). The plus posts a video and the magnifying glass finds people, words and #tags.
+- Post a video: tap Export, then "Post to CutRoom". The plus on Feed and "Post a video" on Me also work, with the open project or a video from the phone. Slide to pick the cover, write a caption with #tags and @names, add collaborators, choose who can watch (Everyone, Followers, Only me) and whether comments are on, then tap Post. Posts are made in 720p and can be up to 6 minutes; for full quality use Export video.
+- Change or delete a post: open it from your profile, tap the three dots, then "Edit caption and settings", "Collaborators" or "Delete video".
+- Collaborators: people you made a video with. Add them while posting or later. They get asked and it shows on both profiles once they say yes. The Collaborators tab on a profile lists everyone that person has worked with.
+- Your profile (Me tab): "Edit profile" changes picture, banner, name, username (every 14 days), bio and link. Tabs: Videos, Reposts, Collaborators, Liked and Saved (only you see those two).
+- Follow and message: open someone's profile and tap Follow or Message. A first message to someone who doesn't follow you waits as a request until they accept or answer.
+- Inbox tab: Messages and Activity (likes, comments, reposts, followers, unlocks). The pencil starts a new message. Hold a message to copy it or take it back; hold a chat to mute or delete it. The plus in a chat sends one of your videos.
+- Levels go from 1 to 100. Points: 25 for a finished video, 60 for a post, 5 for a like you get, 10 for each person who comments, 15 for a repost, 12 for a follower, 40 for a video made together, 1 for every 10 views, 10 for each day you open CutRoom. Points never go down. The color of your username changes at levels 5, 10, 20, 30, 40, 50, 60, 70, 80, 90 and 100. Tap the level bar on Me to see it all.
+- Titles and badges: unlocked by what you do, like finishing 100 videos for "Professional" or working on 10 videos with others for "Collaborator". Me tab, "Titles and badges": wear one title and up to five badges next to your username, and swap them any time.
+- Settings (the gear on Me): Who can message you, Change password, Recovery code, Blocked people, Put CutRoom on your Home Screen, Community rules, Privacy, Log out, Delete account.
+- Forgot your password: on the log in screen tap "Forgot your password?" and use the recovery code saved from Settings. Save one before you need it.
+- Report or block: three dots on a video or a profile, or hold a comment or message.
+` : `
+THE COMMUNITY
+Profiles, posting, followers and messages are on the website, viohe.github.io/CutRoom, not in this copy of CutRoom.
+`;
 const GUIDE = `
 HOME SCREEN (the back arrow at the top left of the editor, label Home)
-Big "New video" button (pick videos or photos), "Your projects", and Learn (short walkthroughs that work the real buttons; also under Me), and Tools: Auto sync, Speed, Filters, Effects, Text, Add music, Extract audio, Voiceover, Markers. Tabs at the bottom: Edit, Templates (finished styles filled with your own clips: ${TPL_NAMES()}), AI (this assistant; the menu button at its top left lists earlier chats), Library (Projects, Videos and photos, Sounds), Me (account, storage used, No sound?, Report a problem, Log out, Delete account).
+Big "New video" button (pick videos or photos), "Your projects", and Learn (short walkthroughs that work the real buttons; also under Me), and Tools: Auto sync, Speed, Filters, Effects, Text, Add music, Extract audio, Voiceover, Markers. Templates are finished styles filled with your own clips: ${TPL_NAMES()}. Tabs at the bottom: ${GUIDE_TABS}
 Press and hold a project, or tap its three dots, to Open, Rename, Duplicate or Delete it. Filters, effects, transitions, animations and title styles are shown as moving previews made from your own footage.
-
+${GUIDE_PEOPLE}
 SCREEN LAYOUT
 - Top bar: project name button (opens the Project screen), Undo, Redo, Export, and Ask AI (this assistant).
 - Middle: the video preview. Tap it to play or pause; tap a title, shape or overlay to select it. A selected layer has a yellow box: drag it to move, pull a corner to resize, pull a side to stretch, use the round handle on top to turn it, or pinch with two fingers. It holds gently at the middle of the frame. With nothing selected, pinch the picture to look closer, and tap Fit to go back.
@@ -68,7 +89,7 @@ EXPORT
 Export button, choose 720p, 1080p or 4K, 30 or 60 fps, Standard or High, then "Export video". Keep the screen on until it finishes, then "Save video". If it lands in the Files app, open it there, tap Share, then Save Video to put it in Photos.
 
 NO SOUND
-Turn the volume up, check the ring/silent switch, pause and press play again, close and reopen the page. On the Me tab, "No sound?" has Beep A and Beep B; which one is heard helps find the cause.
+Turn the volume up, check the ring/silent switch, pause and press play again, close and reopen the page. On the Me tab${window.CR_SITE ? ' (then the gear)' : ''}, "No sound?" has Beep A and Beep B; which one is heard helps find the cause.
 
 NOT IN CUTROOM (say so plainly, never invent a feature)
 120 fps or higher export, upscaling or AI enhancement, motion tracking, automatic captions, background removal without a green screen (masks can be drawn and animated by hand), multi-camera editing, 3D models, stickers library, cloud sync between devices.
@@ -173,16 +194,18 @@ const Help = {
     find.addEventListener('input', fill); fill();
     const el = h('div', { class: 'drawer', onclick: (e) => { if (e.target === el) this.closeDrawer(); } }, h('div', { class: 'dbox' },
       h('div', { class: 'dtop' }, logo(), h('b', null, 'CutRoom AI')), h('div', { class: 'dfind' }, icon('search'), find), list,
-      h('div', { class: 'dfoot' }, h('button', { class: 'primary', onclick: () => this.fresh() }, icon('chat'), 'New chat'), h('div', { class: 'avatar' }, ((Account.me && Account.me.email[0]) || 'C').toUpperCase()))));
+      h('div', { class: 'dfoot' }, h('button', { class: 'primary', onclick: () => this.fresh() }, icon('chat'), 'New chat'), h('div', { class: 'avatar' }, ((Account.me && (Account.me.h || Account.me.email || '')[0]) || 'C').toUpperCase()))));
     $('ai').append(el);
   },
   /* without Claude (the public website), answers come from the guide itself */
   offline(question) {
     if (!this.chat) this.chat = { id: uid('q'), title: question.slice(0, 48), at: Date.now(), turns: [] };
-    const skip = new Set('how do i can you the a an to my in on of is it and for with what where make add put use get this that one some'.split(' '));
+    const skip = new Set('how do i can you the a an to my in on of is it and for with what where make add put use get this that one some work does did when who be are if or from me have can’t cant'.split(' '));
     const stem = (w) => w.toLowerCase().replace(/(ing|ed|s)$/, ''), words = [...new Set((question.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !skip.has(w.toLowerCase())).map(stem))].filter((w) => w.length > 1);
     const parts = GUIDE.split('\n').filter((l) => l.length > 30 && !/^[A-Z ]+$/.test(l));
-    const score = (l) => { const low = l.toLowerCase(), name = low.split(/[:(]/)[0].slice(0, 40); return words.reduce((s, w) => s + (name.includes(w) ? 9 : 0) + (low.includes(w) ? 1 : 0), 0) / Math.pow(l.length, 0.12); };
+    /* a word that is in few lines says more than one that is everywhere */
+    const rare = Object.fromEntries(words.map((w) => [w, Math.log(1 + parts.length / (1 + parts.filter((l) => l.toLowerCase().includes(w)).length))]));
+    const score = (l) => { const low = l.toLowerCase(), name = low.split(/[:(]/)[0].slice(0, 44); return words.reduce((s, w) => s + rare[w] * ((name.includes(w) ? 9 : 0) + (low.includes(w) ? 2 : 0)), 0) / Math.pow(l.length, 0.12); };
     const best = parts.map((l) => [score(l), l]).sort((a, b) => b[0] - a[0]).filter((x) => x[0] > 0.4).slice(0, 2).map((x) => x[1].replace(/^- /, ''));
     const lesson = typeof Learn !== 'undefined' ? Learn.match(question) : null;
     const text = lesson ? lesson.text : best.length ? best.join('\n\n') : 'I couldn’t find that. Try naming the tool, like “speed”, “text” or “markers”.', steps = lesson ? lesson.steps : [];

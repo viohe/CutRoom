@@ -9,6 +9,9 @@ def http(path, body=None, tok=None, method=None, raw=None, ctype='application/js
     try:
         with urllib.request.urlopen(rq) as r: t = r.read(); return r.status, json.loads(t) if t and b'{' in t[:1] + t[-1:] or t[:1] in (b'[', b'"', b'n', b't', b'f') or t[:1].isdigit() else t
     except urllib.error.HTTPError as e: t = e.read(); return e.code, json.loads(t) if t else None
+def refused(q):
+    # what the database says to the most powerful user there is
+    r = subprocess.run(['psql','-h','127.0.0.1','-p','54329','-U','postgres','-d','cutroom','-qAt','-v','ON_ERROR_STOP=1','-c',q],capture_output=True,text=True); return r.stderr.strip() if r.returncode else ''
 def sql(q): return subprocess.run(['psql','-h','127.0.0.1','-p','54329','-U','postgres','-d','cutroom','-qAt','-v','ON_ERROR_STOP=1','-c',q],capture_output=True,text=True,check=True).stdout.strip()
 class U:
     def __init__(s, handle, email=None, pw='correct horse 9'):
@@ -93,8 +96,32 @@ d = ana('wear', title='t_new', badges=['b_early', 'b_edit1', 'b_edit1']); check(
 check('levels go up', m['l'] > 1 and m['from'] <= m['stats']['xp'] < m['next'], [m['l'], m['stats']['xp'], m['from'], m['next']])
 sql(f"update app.stats set likes=20000 where who='{ana.id}'; select app.rank('{ana.id}')"); m = ana('me'); check('level 100 is the top', m['l'] == 100 and m.get('next') is None, m['l']); lv = sql('select string_agg(xp::text, \',\' order by level) from app.levels where level in (2,5,10,25,50,75,100)'); print('   points for levels 2,5,10,25,50,75,100:', lv)
 sql(f"update app.stats set last_day=current_date-1, streak=6, best_streak=6 where who='{dee.id}'"); m = dee('me'); check('days in a row', m['stats']['streak'] == 7 and any(f.get('award', {}).get('key') == 't_week' for f in m['fresh']), m['stats'])
+# ---- the owner: one account, by a private link, once
+KEY = 'a-private-link-only-the-owner-has-0123'; H = "encode(extensions.digest('%s','sha256'),'hex')"
+def OWNER():
+    for u in (ana, cy):
+        u('claim_owner', key=KEY); check(f'before there is a link nobody can claim ({u.h})', u.st == 410 and u('me').get('r') is None)
+    sql(f"update app.owner set mail=app.address('dee@mail.com'), claim={H % KEY}")
+    st, d = anon('claim_owner', key=KEY); check('the link does nothing without an account', st in (401, 403), [st, d])
+    st, d = anon('claim_check', key='x' * 38, email='dee@mail.com'); check('a guessed link is nothing', st == 410, [st, d])
+    st, d = anon('claim_check', key=KEY, email='ana@mail.com'); check('the right link with another email is refused', st == 403 and 'signed up with first' in d['message'], [st, d])
+    st, d = anon('claim_check', key=KEY, email=' DEE@mail.com'); check('the owner’s email is told whether to log in', st == 200 and d == {'has': True}, [st, d])
+    ana('claim_owner', key=KEY); check('someone else holding the link gets nothing', ana.st == 403 and ana('me').get('r') is None and sql('select id is null from app.owner') == 't')
+    dee('claim_owner', key='wrong-' * 8); check('nor does the owner with a wrong link', dee.st == 410)
+    dee('save_profile', p={'role': 'owner', 'title': 't_owner', 'badges': ['b_owner'], 'plan': 'x'}); m = dee('me'); check('a profile can’t say it is the owner', m.get('r') is None and m.get('t') != 't_owner')
+    dee('wear', title='t_owner', badges=[]); check('the title can’t be put on', dee.st == 400); b = dee('wear', title='', badges=['b_owner']); check('nor the badge', not b.get('b'), b); check('and nobody is told they exist', not any(x['key'] in ('t_owner', 'b_owner') for x in dee('my_awards')) and len(dee('my_awards')) == 71)
+    m = dee('claim_owner', key=KEY); check('the owner’s own account with the link becomes the owner', dee.st == 200 and m['r'] == 'owner' and m['t'] == 't_owner' and m['b'][0] == 'b_owner', m)
+    check('it is set in the database', sql(f"select id='{dee.id}' and claim is null from app.owner") == 't'); dee('claim_owner', key=KEY); check('the link is used up', dee.st == 410); ana('claim_owner', key=KEY); check('for everyone', ana.st == 410)
+    check('others see who it is', ana('profile', handle='dee')['r'] == 'owner' and anon('profile', handle='dee')[1]['t'] == 't_owner'); a = [x['key'] for x in dee('my_awards') if x.get('got')]; check('level infinity unlocks everything a level does', {'t_owner', 'b_owner', 't_l100', 'b_star4'} <= set(a), a)
+    for what, q in (('a second owner', f"update app.profiles set role='owner' where id='{ana.id}'"), ('the title on someone else', f"update app.profiles set title='t_owner' where id='{ana.id}'"), ('the badge on someone else', f"update app.profiles set badges='{{b_owner}}' where id='{ana.id}'"), ('unlocking it for someone else', f"insert into app.unlocked (who,key) values ('{ana.id}','t_owner')"), ('handing it over', f"update app.owner set id='{ana.id}'"), ('emptying the seat', 'update app.owner set id=null'), ('removing the seat', 'delete from app.owner'), ('a second seat', "insert into app.owner (one) values (false)"), ('another first seat', "insert into app.owner default values"), ('demoting the owner', f"update app.profiles set role='user' where id='{dee.id}'"), ('pausing the owner', f"update app.profiles set banned_until=now()+interval '1 day' where id='{dee.id}'"), ('deleting the owner', f"delete from auth.users where id='{dee.id}'")):
+        r = refused(q); check('the database itself refuses ' + what, r != '', r.split('\n')[0][:110])
+    st, d = http('/functions/v1/account', {'do': 'leave'}, tok=dee.t); check('the owner’s account can’t be deleted by accident', st == 403 and 'owner' in d['message'] and dee('me')['r'] == 'owner', [st, d])
+    sql(f"update app.stats set likes=likes+5000 where who='{dee.id}'; select app.rank('{dee.id}')"); check('the owner isn’t told about ordinary levels', not any(f['kind'] == 'level' for f in dee('me')['fresh'])); sql(f"update app.stats set likes=likes-5000 where who='{dee.id}'")
+    check('only the owner may take a reserved name', dee('handle_free', handle='cutroom')['why'] == '' and ana('handle_free', handle='cutroom')['why'] != '' and anon('handle_free', handle='cutroom')[1]['why'] != '')
+    sql(f"update app.profiles set role='mod' where id='{cy.id}'"); cy('mod_act', kind='user', target=dee.id, what='ban'); check('a moderator can’t touch the owner', cy.st == 403 and dee('me')['r'] == 'owner'); check('or see the owner’s numbers', cy('owner_stats') is None); sql(f"update app.profiles set role='user' where id='{cy.id}'")
+    new = U('newbie'); m = new('me'); check('someone new gets none of it', m.get('r') is None and m.get('t') is None and not m.get('b') and not any(x['key'] in ('t_owner', 'b_owner') for x in new('my_awards')), m); http('/functions/v1/account', {'do': 'leave'}, tok=new.t)
 # ---- reports and moderation
-cy('report', kind='post', target=str(p2['id']), why='spam'); cy('mod_queue'); check('only moderators see reports', cy.st == 403); sql(f"update app.profiles set role='owner' where id='{dee.id}'"); qd = dee('mod_queue'); check('the owner does', qd[0]['post']['id'] == p2['id'] and qd[0]['whys'] == ['spam'], qd)
+cy('report', kind='post', target=str(p2['id']), why='spam'); cy('mod_queue'); check('only moderators see reports', cy.st == 403); OWNER(); qd = dee('mod_queue'); check('the owner does', qd[0]['post']['id'] == p2['id'] and qd[0]['whys'] == ['spam'], qd)
 others = [U(f'user{i}') for i in range(4)]
 for o in others: o('report', kind='post', target=str(p2['id']), why='spam')
 check('five reports hide a video until someone looks', all(x['id'] != p2['id'] for x in cy('feed', kind='you')) and ben('profile_posts', handle='ben.k', kind='posts')); dee('mod_act', kind='post', target=str(p2['id']), what='ok'); check('and it can be put back', any(x['id'] == p2['id'] for x in cy('feed', kind='you')) and dee('mod_queue') == [])

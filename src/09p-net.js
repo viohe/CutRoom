@@ -30,9 +30,10 @@ const Net = {
     finally { clearTimeout(timer); }
     let d = null; try { d = text ? JSON.parse(text) : null; } catch (e) { /* not JSON */ }
     if (r.ok) return d;
-    const code = (d && (d.error_code || d.code)) || '', ours = /^PT/.test(code) || path.startsWith('/functions/');
+    const code = (d && (d.error_code || d.code)) || '', ours = /^PT/.test(code) || (path.startsWith('/functions/') && r.status < 500);
     Loader.note(`server: ${path.split('?')[0]} ${r.status} ${code}`);
-    throw Object.assign(new Error(ours && d && d.message ? d.message : r.status === 429 ? 'That’s a lot at once. Wait a minute and try again.' : 'Something went wrong. Try again in a moment.'), { status: r.status, code });
+    if (r.status >= 500 && !ours) throw Object.assign(new Error('CutRoom’s server isn’t answering. Give it a moment.'), { status: r.status, code, offline: true });
+    throw Object.assign(new Error(ours && d && d.message ? d.message : r.status === 429 ? 'That’s a lot at once. Wait a minute and try again.' : 'Something went wrong. Give it a moment.'), { status: r.status, code });
   },
   /* a token that is still good, renewed when it isn't, one renewal at a time */
   async token() {
@@ -145,7 +146,7 @@ const Pages = {
   back(n = 1) {
     for (let i = 0; i < n; i++) { const p = this.stack.pop(); if (!p) break; if (p.gone) p.gone(); p.el.classList.remove('in'); p.el.classList.add('out'); setTimeout(() => p.el.remove(), 240); }
     if (!this.stack.length) setTimeout(() => { if (!this.stack.length) $('pages').hidden = true; }, 240);
-    if (this.top && this.top.resume) this.top.resume(); else if (!this.stack.length) Home.resume();
+    if (this.top && this.top.resume) this.top.resume(); else if (!this.stack.length) { if (Account.guest) { Account.guest = false; Account.first(); } else Home.resume(); }
   },
   clear() { while (this.stack.length) { const p = this.stack.pop(); if (p.gone) p.gone(); p.el.remove(); } $('pages').hidden = true; },
   /* drag from the left edge to go back, as on the rest of the phone */

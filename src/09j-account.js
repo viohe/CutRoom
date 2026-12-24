@@ -40,13 +40,13 @@ const Site = {
    Inside Claude there is no community, so an email is all it asks for, and it stays in the person's
    own private part of the artifact's storage. */
 const Account = {
-  me: null, link: null,
+  me: null, link: null, peek: false, guest: false, claim: null,
   valid: (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v),
   async load() {
     let text = null;
     try { text = localStorage.getItem('cr.account'); } catch (e) { /* fall through */ }
     if (!text) { try { text = await Store.get('kv', 'account'); } catch (e) { /* no storage */ } }
-    try { const a = JSON.parse(text); if (a && (a.email || a.h)) this.me = a; } catch (e) { /* none */ }
+    try { const a = JSON.parse(text); if (a && (a.email || a.h)) { delete a.r; this.me = a; } } catch (e) { /* none */ }
     if (Net.on) await Net.load();
     return this.me;
   },
@@ -56,7 +56,7 @@ const Account = {
     try { await Store.put('kv', 'account', text); } catch (e) { /* optional */ }
   },
   /* what the server says about me, kept so the app opens without waiting for it */
-  take(m) { const email = (this.me || {}).email || ''; this.me = { ...m, email, fresh: undefined, at: Date.now() }; this.keep(); Inbox.badge(m.unread); return this.me; },
+  take(m) { const email = (this.me || {}).email || ''; this.me = { ...m, email, fresh: undefined, at: Date.now() }; this.keep(); Inbox.badge(m.unread); if (Crown.on !== (m.r === 'owner')) { Crown.on = m.r === 'owner'; Crown.chip(); } return this.me; },
   async refresh() {
     if (!Net.on || !Net.in) return null;
     try {
@@ -113,14 +113,53 @@ const Account = {
 
   init() {
     window.addEventListener('online', () => { this.sync(); this.refresh(); });
-    if (!Site.on) { if (this.me) this.sync(); else { this.show(); this.cloud(); } return; }
+    if (!Site.on) { window.addEventListener('online', () => this.crown()); return this.here(); }
     Keys.init();
     document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Net.in) { this.refresh(); Net.live.open(); } });
     setInterval(() => { if (!Net.live.ok) Inbox.check(); }, 60000);
-    if (Net.in) { this.refresh(); return Route.go(); }
+    const key = Route.owner(); if (key) this.claim = key;
+    window.addEventListener('hashchange', () => { const k = Route.owner(); if (k && k !== this.claim) { this.claim = k; if (Net.in) this.own(); else this.first(); } else if (Net.in) Route.go(); else Route.guest(); });
+    if (Net.in) { this.refresh().then(() => this.own()); return Route.go(); }
+    if (this.claim) return this.first();
     if (Route.guest()) return;
     if (!this.me && !Site.installed() && !this.skipped() && (IS_IOS || Site.prompt)) return this.install();
     this.show();
+  },
+  /* Inside Claude, Claude already knows who is here. The account is kept with them as well as on this
+     phone, so it comes back by itself if the phone has forgotten it. Nobody signs up twice. */
+  async here() {
+    if (this.me) { this.sync(); return this.crown(); }
+    let left = false; try { left = !!localStorage.getItem('cr.left'); } catch (e) { /* optional */ }
+    if (left) { this.show(); return this.crown(); }
+    const box = $('auth'); box.hidden = false; box.replaceChildren(h('div', { class: 'gut away' }, logo(), h('div', { class: 'turning', role: 'status', 'aria-label': 'Opening your account' }), 'Opening your account'));
+    const back = this.recall(), found = await Promise.race([back, sleep(8000)]);
+    if (found) return this.enter();
+    if (!this.me) this.show();
+    /* a slow answer still counts, as long as the form is untouched */
+    if (found === undefined) back.then((ok) => { const f = $('authEmail'); if (ok && f && !f.value) this.enter(); else if (ok && f) this.me = null; });
+    this.crown();
+  },
+  async recall() {
+    const c = await this.cloud(); if (!c) return false;
+    for (let n = 0; n < 3; n++) {
+      try {
+        const s = await c.mine.get();
+        if (s.exists) { const d = s.data(); if (!d.email) return false; this.me = { email: d.email, joined: d.joined || Date.now(), synced: true }; this.keep(); return true; }
+        if (!s.metadata || !s.metadata.fromCache) return false;
+      } catch (e) { Loader.note('account: ' + (e.code || e.message)); }
+      await sleep(1200);
+    }
+    return false;
+  },
+  /* Is this the owner of CutRoom? Claude answers that from who is signed in to Claude, so it can't be claimed. */
+  async crown() {
+    if (Site.on) return;
+    const c = await this.cloud(); let mine = false; try { mine = !!c && (await c.user.isOwner()) === true; } catch (e) { /* not known: no crown */ }
+    if (mine !== Crown.on) { Crown.on = mine; Crown.chip(); if (Home.open && Home.tab === 'me') Home.render('me'); }
+    if (!mine || !this.me || !$('auth').hidden || this.hailed) return;
+    this.hailed = true;
+    try { if (localStorage.getItem('cr.hailed')) return; const s = await c.mine.get(); if (s.exists && s.data().hailed) return; } catch (e) { return; }
+    Crown.hail(() => { try { localStorage.setItem('cr.hailed', '1'); } catch (e) { /* optional */ } c.mine.update({ hailed: true }).catch(() => {}); });
   },
   skipped() { try { return !!localStorage.getItem('cr.noinstall'); } catch (e) { return false; } },
   /* first visit on a phone: the Home Screen version keeps projects safe and opens full screen */
@@ -137,13 +176,15 @@ const Account = {
   },
 
   /* ----- the way in: an email, then a username and password. Coming back is one screen. ----- */
-  door(title, text, ...kids) { const box = $('auth'); box.hidden = false; box.scrollTop = 0; box.replaceChildren(h('div', { class: 'gut ain' }, logo(), h('h1', null, title), text ? h('p', { class: 'note' }, text) : null, ...kids.filter(Boolean), this.peek ? btn('Keep watching without an account', () => { box.hidden = true; }, 'ghost') : null)); return box; },
+  door(title, text, ...kids) { const box = $('auth'); box.hidden = false; box.scrollTop = 0; box.replaceChildren(h('div', { class: 'gut ain' }, logo(), h('h1', null, title), text ? h('p', { class: 'note' }, text) : null, ...kids.filter(Boolean), this.peek ? btn('Keep watching without an account', () => { this.later(); if (!Pages.top) Home.render('feed'); }, 'ghost') : null)); return box; },
   form(fields, label, go) {
     const msg = h('p', { class: 'amsg', role: 'alert' }), b = h('button', { class: 'primary', type: 'submit' }, label);
-    const el = h('form', { novalidate: '', onsubmit: async (e) => { e.preventDefault(); if (b.disabled) return; msg.replaceChildren(); b.disabled = true; b.classList.add('working'); try { await go(msg); } catch (x) { msg.replaceChildren(x.message || 'Something went wrong. Try again.', x.act || ''); } b.disabled = false; b.classList.remove('working'); } }, fields, msg, b);
+    const el = h('form', { novalidate: '', onsubmit: async (e) => { e.preventDefault(); if (b.disabled) return; msg.replaceChildren(); b.disabled = true; b.classList.add('working'); try { await go(msg); } catch (x) { const act = x.act || (x.offline && Site.on ? h('button', { type: 'button', class: 'link', onclick: () => this.later() }, 'Use CutRoom without an account for now') : null); msg.replaceChildren(x.message || 'Something went wrong. Try again.', act ? h('div', null, act) : ''); } b.disabled = false; b.classList.remove('working'); } }, fields, msg, b);
     el.say = (...x) => msg.replaceChildren(...x); return el;
   },
   emailField(value) { return h('input', { type: 'email', id: 'authEmail', name: 'email', placeholder: 'you@example.com', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'next', 'aria-label': 'Email', value: value || '' }); },
+  /* the editor works without an account; everything shared needs one */
+  later() { this.peek = true; const box = $('auth'); box.hidden = true; box.replaceChildren(); if (Home.open) Home.render(Home.tab); },
   /* a password box with an eye to look at what was typed */
   secret(label, auto) {
     const input = h('input', { type: 'password', name: 'password', 'aria-label': label, placeholder: label, autocomplete: auto, autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: 72, enterkeyhint: 'go' });
@@ -156,7 +197,7 @@ const Account = {
     input.addEventListener('input', () => {
       const at = input.selectionStart, clean = input.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''); if (clean !== input.value) { input.value = clean; try { input.setSelectionRange(at, at); } catch (e) { /* fine */ } }
       clearTimeout(t); const k = ++turn; out.className = ''; out.textContent = ''; if (!clean || clean === mine()) return;
-      t = setTimeout(async () => { try { const r = await Net.send('/rest/v1/rpc/handle_free', { body: { p_handle: clean } }); if (k !== turn) return; out.className = r.why ? 'bad' : 'good'; out.textContent = r.why || `@${r.handle} is free`; } catch (e) { /* checked again on the way in */ } }, 320);
+      t = setTimeout(async () => { try { const r = await Net.rpc('handle_free', { handle: clean }); if (k !== turn) return; out.className = r.why ? 'bad' : 'good'; out.textContent = r.why || `@${r.handle} is free`; } catch (e) { /* checked again on the way in */ } }, 320);
     });
   },
   show() {
@@ -164,7 +205,7 @@ const Account = {
     const input = this.emailField(); let sure = '';
     const form = this.form([h('label', { for: 'authEmail' }, 'Your email'), input], 'Continue', async (msg) => {
       const email = input.value.trim().toLowerCase(); if (!this.checkEmail(email, input, msg, form, sure === email)) { sure = email; return; }
-      input.blur(); this.me = { email, joined: Date.now() }; await this.keep(); this.enter(); this.sync(); // the app never waits for this
+      input.blur(); this.me = { email, joined: Date.now() }; await this.keep(); try { localStorage.removeItem('cr.left'); } catch (x) { /* optional */ } this.enter(); this.sync(); // the app never waits for this
     });
     this.door('Welcome to CutRoom', 'Enter your email to start. There is no password to remember.', form, h('p', { class: 'note small' }, 'Your email stays private to you. CutRoom only counts how many people have signed up.'));
   },
@@ -176,8 +217,10 @@ const Account = {
   },
   first(value) {
     const input = this.emailField(value); let sure = '';
-    const form = this.form([h('label', { for: 'authEmail' }, 'Your email'), input], 'Continue', async (msg) => { const email = input.value.trim().toLowerCase(); if (!this.checkEmail(email, input, msg, form, sure === email)) { sure = email; return; } this.second(email); });
-    this.door('Welcome to CutRoom', 'Edit like a pro on your phone, and share what you make.', form, h('p', { class: 'aswap' }, 'Already have an account? ', h('button', { type: 'button', class: 'link', onclick: () => this.login(input.value.trim()) }, 'Log in')), h('p', { class: 'note small' }, 'Your email is only for signing in. It’s scrambled before it’s saved, so nobody can read it. ', h('button', { type: 'button', class: 'link', onclick: () => Settings.privacy() }, 'Privacy')));
+    const form = this.form([h('label', { for: 'authEmail' }, 'Your email'), input], 'Continue', async (msg) => { const email = input.value.trim().toLowerCase(); if (!this.checkEmail(email, input, msg, form, sure === email)) { sure = email; return; }
+      if (this.claim) { const r = await Net.rpc('claim_check', { key: this.claim, email }); if (r.has) return this.login(email); }
+      this.second(email); });
+    this.door(this.claim ? 'Set up your owner account' : 'Welcome to CutRoom', this.claim ? 'Use the email you signed up with first. This private link works once.' : 'Edit like a pro on your phone, and share what you make.', form, h('p', { class: 'aswap' }, 'Already have an account? ', h('button', { type: 'button', class: 'link', onclick: () => this.login(input.value.trim()) }, 'Log in')), h('p', { class: 'note small' }, 'Your email is only for signing in. It’s scrambled before it’s saved, so nobody can read it. ', h('button', { type: 'button', class: 'link', onclick: () => Settings.privacy() }, 'Privacy')));
   },
   second(email, old) {
     const user = h('input', { type: 'text', id: 'authUser', name: 'username', placeholder: 'yourname', autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: 20, enterkeyhint: 'next', 'aria-label': 'Username' }), out = h('small', null, ''), pass = this.secret('Password', 'new-password'); this.watchName(user, out);
@@ -185,12 +228,12 @@ const Account = {
       const handle = user.value.trim(), password = pass.input.value;
       if (handle.length < 3) throw new Error('Pick a username with at least 3 characters.'); if (password.length < 8) throw new Error('Your password needs at least 8 characters.');
       let r; try { r = await Net.account('join', { email, handle, password }); }
-      catch (e) { if (e.status === 409 && /email/.test(e.message)) { /* the same person coming back may just have used the wrong door */ try { await Net.signIn(email, password); return this.inside(email); } catch (x) { e.act = h('button', { type: 'button', class: 'link', onclick: () => this.login(email) }, ' Log in'); } } throw e; }
+      catch (e) { if (e.status === 409 && /email/.test(e.message)) { /* the same person coming back may just have used the wrong door */ try { await Net.signIn(email, password); return this.inside(email); } catch (x) { e.act = h('button', { type: 'button', class: 'link', onclick: () => this.login(email) }, 'Log in'); } } throw e; }
       await Net.signIn('', password, r.address); this.inside(email, true);
     });
     this.door(old ? 'One more step' : 'Create your account', old ? 'Accounts now have a username and password, so you can post, follow people and get messages.' : null, h('button', { type: 'button', class: 'usemail', onclick: () => this.first(email) }, icon('mail'), h('span', null, email), h('small', null, 'Change')), form,
-      h('p', { class: 'note small' }, 'By creating an account you say you’re 13 or older and agree to the ', h('button', { type: 'button', class: 'link', onclick: () => Settings.rules() }, 'community rules'), '.'), old ? h('p', { class: 'aswap' }, 'Already have a username? ', h('button', { type: 'button', class: 'link', onclick: () => this.login(email) }, 'Log in')) : null);
-    setTimeout(() => user.focus(), 60);
+      h('p', { class: 'note small' }, 'By creating an account you say you’re 13 or older and agree to the ', h('button', { type: 'button', class: 'link', onclick: () => Settings.rules() }, 'community rules'), '.'), old ? h('p', { class: 'aswap' }, 'Already have a username? ', h('button', { type: 'button', class: 'link', onclick: () => this.login(email) }, 'Log in')) : null, old ? btn('Not now', () => this.later(), 'ghost') : null);
+    if (!old) setTimeout(() => user.focus(), 60);
   },
   login(value) {
     const user = h('input', { type: 'text', id: 'authLogin', name: 'username', placeholder: 'Email or @username', autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'next', 'aria-label': 'Email or username', value: value || (this.me && (this.me.h || this.me.email)) || '' }), pass = this.secret('Password', 'current-password');
@@ -206,9 +249,17 @@ const Account = {
   async inside(email, fresh) {
     this.me = { email: email || (this.me && this.me.email) || '' };
     const m = await Net.rpc('me', { off: -new Date().getTimezoneOffset() }); this.take(m); this.peek = false; if (document.activeElement) document.activeElement.blur(); this.enter(); Net.live.open(); Feed.reset(); this.sendEdits();
+    if (this.claim && await this.own()) return;
     if (fresh) UI.toast(`Welcome, @${m.h}`); Ranks.celebrate(m.fresh);
   },
-  enter() { const box = $('auth'); box.hidden = true; box.replaceChildren(); if (Home.open) Home.render(Home.tab === 'inbox' || Home.tab === 'me' ? Home.tab : Home.tab); },
+  /* The owner of CutRoom opens a private link once (#own/…). The server checks the link, the email and that
+     nobody is the owner yet; this only passes the link on. */
+  async own() {
+    if (!this.claim || !Net.in) return false;
+    try { const m = await Net.rpc('claim_owner', { key: this.claim }); this.claim = null; Route.owner(''); this.take(m); if (Home.open) Home.render(Home.tab); Crown.hail(() => Ranks.celebrate()); return true; }
+    catch (e) { UI.toast(e.message); if (e.status === 410) { this.claim = null; Route.owner(''); } return false; }
+  },
+  enter() { const box = $('auth'); box.hidden = true; box.replaceChildren(); if (Home.open) Home.render(Home.tab); this.crown(); },
   /* asked for by something that needs an account, while someone is only looking around */
   join(why) { if (Talk.el) { Talk.el.remove(); Talk.el = null; } this.peek = true; if (this.me && this.me.h) this.login(); else this.first(); if (why) UI.toast(why); },
   /* the session was ended somewhere else */
@@ -222,11 +273,12 @@ const Account = {
     return best[0] <= 2 && host.length >= 6 ? name + '@' + best[1] : '';
   },
   async forget() {
-    this.me = null;
+    this.me = null; Crown.on = false; Crown.chip();
     try { localStorage.removeItem('cr.account'); } catch (e) { /* optional */ }
     try { await Store.del('kv', 'account'); } catch (e) { /* optional */ }
   },
   async logout() {
+    try { if (!Site.on) localStorage.setItem('cr.left', '1'); } catch (e) { /* optional */ }
     if (Net.on) { await Net.signOut(); Pages.clear(); Feed.reset(); Inbox.badge({ dm: 0, ask: 0, news: 0 }); Ranks.waiting = []; }
     await this.forget(); if (Home.open) Home.render('edit'); this.show();
   },
@@ -248,8 +300,18 @@ const Account = {
 
 /* links to one video (#v/code) or one person (#u/name) */
 const Route = {
+  /* the owner's private link: remembered until it has been used, and taken out of the address bar at once */
+  owner(set) {
+    try {
+      if (set === '') return void sessionStorage.removeItem('cr.own');
+      const m = location.hash.match(/^#own\/([\w-]{30,80})$/); if (!m) return sessionStorage.getItem('cr.own');
+      sessionStorage.setItem('cr.own', m[1]); history.replaceState(null, '', location.pathname + location.search); return m[1];
+    } catch (e) { return null; }
+  },
   read() { const m = location.hash.match(/^#([vu])\/([\w.]{3,40})$/); return m ? { kind: m[1], id: m[2] } : null; },
-  async go() { const r = this.read(); if (!r) return false; try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* fine */ } if (!Home.open) Home.show('edit'); if (r.kind === 'v') return !!await Viewer.byCode(r.id); Profile.open(r.id); return true; },
+  busy: false,
+  async go() { const r = this.read(); if (!r) return false; this.busy = true; try { return await this.to(r); } finally { this.busy = false; } },
+  async to(r) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* fine */ } if (!Home.open) Home.show('edit'); if (r.kind === 'v') return !!await Viewer.byCode(r.id); Profile.open(r.id); return true; },
   /* someone without an account who was sent a link gets to watch first */
-  guest() { if (!this.read()) return false; Account.peek = true; this.go().then((ok) => { if (!ok) Account.show(); }); return true; }
+  guest() { if (!this.read()) return false; Account.peek = Account.guest = true; this.go().then((ok) => { if (!ok) Account.show(); }); return true; }
 };

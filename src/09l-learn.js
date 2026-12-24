@@ -29,7 +29,8 @@ const Learn = {
     { id: 'duck', group: 'Text and sound', icon: 'volume', name: 'Music that makes room for talking', about: 'Turns itself down under voices', words: 'music voice duck lower talking volume', steps: [
       { do: 'select', clip: 'audio', say: 'Select your music.' }, { do: 'tool', label: 'Volume', say: 'Open Volume.' }, { do: 'tap', label: 'Lower under voices', say: 'Now the music dips whenever someone talks.' }] }
   ],
-  async load() { try { this.done = new Set(JSON.parse(localStorage.getItem('cr.learn')) || []); } catch (e) { /* none yet */ } },
+  async load() { if (Site.on && !this.LESSONS.some((l) => l.id === 'post')) this.LESSONS.splice(2, 0, { id: 'post', group: 'Start here', icon: 'compass', name: 'Post it to your profile', about: 'Share a finished edit with everyone', words: 'post share profile feed upload publish followers', steps: [{ do: 'deselect' }, { do: 'tap', label: 'Export', say: 'Finished? Tap Export.' }, { do: 'point', label: 'Post to CutRoom', say: 'Post to CutRoom makes a copy for the feed. Then you pick a cover, write a caption and tap Post.' }] });
+    try { this.done = new Set(JSON.parse(localStorage.getItem('cr.learn')) || []); } catch (e) { /* none yet */ } },
   finished(id) { this.done.add(id); try { localStorage.setItem('cr.learn', JSON.stringify([...this.done])); } catch (e) { /* optional */ } },
   start(l) {
     const go = () => { Tutor.start(l.steps); this.finished(l.id); };

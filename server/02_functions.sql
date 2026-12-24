@@ -13,6 +13,31 @@ begin
   return jsonb_build_object('address', app.address(p_email), 'handle', h);
 end $$;
 create function public.account_finish(p_id uuid, p_handle text) returns void language sql security definer set search_path = '' as $$ insert into app.profiles (id, handle, name) values (p_id, app.clean_handle(p_handle), '') $$;
+-- Becoming the owner takes three things at once: the private link (only its hash is kept), an account under the owner's
+-- email, and that nobody is the owner yet. It happens once.
+create function app.claim_ok(k text) returns boolean language sql stable security definer set search_path = '' as $$ select exists (select 1 from app.owner where id is null and claim is not null and char_length(k) >= 30 and claim = encode(extensions.digest(k, 'sha256'), 'hex')) $$;
+create function public.claim_check(p_key text, p_email text) returns jsonb language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not app.claim_ok(p_key) then perform app.fail('This link has already been used.', 'PT410'); end if;
+  if app.address(p_email) is distinct from (select mail from app.owner) then perform app.fail('This link only works with the email you signed up with first.', 'PT403'); end if;
+  return jsonb_build_object('has', exists (select 1 from auth.users where email = app.address(p_email)));
+end $$;
+create function public.claim_owner(p_key text) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.me();
+begin
+  perform app.slow(u::text, 'claim', 10, interval '1 hour');
+  perform 1 from app.owner for update;
+  if not app.claim_ok(p_key) then perform app.fail('This link has already been used.', 'PT410'); end if;
+  if (select email from auth.users where id = u) is distinct from (select mail from app.owner) then perform app.fail('This link only works with the email you signed up with first.', 'PT403'); end if;
+  update app.owner set id = u, claim = null, claimed = now();
+  -- ∞ is above every level, so what a level unlocks is theirs too
+  insert into app.unlocked (who, key) select u, key from app.awards where stat in ('owner', 'level') on conflict do nothing;
+  update app.notices set shown = true where who = u and kind in ('level', 'award'); -- one celebration is enough
+  update app.profiles set role = 'owner', title = 't_owner', badges = (array['b_owner'] || badges)[1:5] where id = u;
+  return public.me();
+end $$;
+-- asked before an account is closed
+create function public.account_leaving(p_id uuid) returns void language plpgsql stable security definer set search_path = '' as $$ begin if app.is_owner(p_id) then perform app.fail('This is the owner’s account, so it can’t be deleted from the app.', 'PT403'); end if; end $$;
 -- a recovery code lets someone back in without email. It works once.
 create function public.account_recover(p_login text, p_code text, p_from text) returns uuid language plpgsql security definer set search_path = '' as $$
 declare u uuid; l text := btrim(coalesce(p_login, ''));
@@ -35,7 +60,7 @@ begin
   select u.email into a from app.profiles p join auth.users u on u.id = p.id where p.handle = app.clean_handle(l);
   return coalesce(a, app.address('?' || l));
 end $$;
-create function public.handle_free(p_handle text) returns jsonb language sql stable security definer set search_path = '' as $$ select jsonb_build_object('handle', app.clean_handle(p_handle), 'why', app.handle_problem(app.clean_handle(p_handle))) $$;
+create function public.handle_free(p_handle text) returns jsonb language sql stable security definer set search_path = '' as $$ select jsonb_build_object('handle', app.clean_handle(p_handle), 'why', app.handle_problem(app.clean_handle(p_handle), auth.uid())) $$;
 
 -- ---------- me ----------
 create function app.unread(u uuid) returns jsonb language sql stable security definer set search_path = '' as $$
@@ -66,7 +91,7 @@ begin
     h := app.clean_handle(p ->> 'handle');
     if h <> o.handle then
       if o.renamed > now() - interval '14 days' then perform app.fail('You can change your username again on ' || to_char(o.renamed + interval '14 days', 'FMMonth FMDD') || '.'); end if;
-      why := app.handle_problem(h); if why <> '' then perform app.fail(why); end if;
+      why := app.handle_problem(h, u); if why <> '' then perform app.fail(why); end if;
       update app.profiles set handle = h, renamed = now() where id = u;
     end if;
   end if;
@@ -86,7 +111,7 @@ create function public.my_awards() returns jsonb language plpgsql stable securit
 declare u uuid := app.me(); j jsonb;
 begin
   select to_jsonb(s) into j from app.stats s where who = u;
-  return (select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('key', a.key, 'kind', a.kind, 'name', a.name, 'how', a.how, 'need', a.need, 'have', least(a.need, (j ->> a.stat)::int), 'got', o.at)) order by a.sort, a.need) from app.awards a left join app.unlocked o on o.key = a.key and o.who = u);
+  return (select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('key', a.key, 'kind', a.kind, 'name', a.name, 'how', a.how, 'need', a.need, 'have', least(a.need, (j ->> a.stat)::int), 'got', o.at)) order by a.sort, a.need) from app.awards a left join app.unlocked o on o.key = a.key and o.who = u where a.stat <> 'owner' or o.key is not null);
 end $$;
 create function public.wear(p_title text, p_badges text[]) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare u uuid := app.me(); b text[];
@@ -498,8 +523,9 @@ declare u uuid := app.me(); a uuid;
 begin
   if not app.is_mod(u) then perform app.fail('Only moderators can do this.', 'PT403'); end if;
   a := case p_kind when 'post' then (select who from app.posts where id::text = p_target) when 'comment' then (select who from app.comments where id::text = p_target) when 'message' then (select who from app.messages where id::text = p_target) else (select id from app.profiles where id::text = p_target) end;
+  if app.is_owner(a) and u <> a and p_what <> 'ok' then perform app.fail('That’s the owner’s.', 'PT403'); end if;
+  if app.is_owner(a) and p_what in ('pause', 'ban') then perform app.fail('The owner’s account can’t be paused.', 'PT403'); end if;
   if p_what in ('pause', 'ban') then
-    if exists (select 1 from app.profiles where id = a and role = 'owner') then perform app.fail('The owner’s account can’t be paused.'); end if;
     update app.profiles set banned_until = now() + case when p_what = 'pause' then interval '7 days' else interval '100 years' end where id = a;
     if p_what = 'ban' then update app.posts set state = 'gone' where who = a; end if;
   end if;
@@ -511,22 +537,22 @@ end $$;
 create function public.owner_stats() returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare u uuid := app.me();
 begin
-  if not exists (select 1 from app.profiles where id = u and role = 'owner') then return null; end if;
+  if not app.is_owner(u) then return null; end if;
   return jsonb_build_object('people', (select count(*) from app.profiles), 'today', (select count(*) from app.profiles where created > now() - interval '1 day'), 'month', (select count(*) from app.profiles where seen > now() - interval '30 days'),
     'posts', (select count(*) from app.posts), 'used_mb', round(app.used() / 1000000.0), 'room_mb', app.setting('room_mb')::int, 'reports', (select count(distinct (kind, target)) from app.reports where done is null));
 end $$;
 
 -- ---------- who may call what ----------
 do $$ declare f record; begin
-  for f in select p.oid::regprocedure sig, n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' or (n.nspname = 'public' and p.proname in ('account_prepare', 'account_finish', 'account_recover', 'trash_list', 'trash_done', 'sign_in_name', 'handle_free', 'me', 'unread', 'celebrated', 'save_profile', 'my_awards', 'wear', 'recovery_code', 'made_edit', 'profile', 'profile_posts', 'collaborators', 'people', 'find_people', 'follow', 'block', 'blocked', 'post_start', 'can_put', 'post_new', 'post_edit', 'post_remove', 'post_get', 'feed', 'find_posts', 'trending', 'like_post', 'save_post', 'repost', 'viewed', 'shared', 'collab_answer', 'collab_set', 'comments', 'comment_add', 'comment_remove', 'comment_like', 'notices', 'chat_open', 'chat_get', 'chats', 'messages', 'say', 'chat_read', 'chat_answer', 'chat_set', 'message_remove', 'report', 'mod_queue', 'mod_act', 'owner_stats'))
+  for f in select p.oid::regprocedure sig, n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'app' or (n.nspname = 'public' and p.proname in ('account_prepare', 'account_finish', 'account_recover', 'account_leaving', 'trash_list', 'trash_done', 'claim_check', 'claim_owner', 'sign_in_name', 'handle_free', 'me', 'unread', 'celebrated', 'save_profile', 'my_awards', 'wear', 'recovery_code', 'made_edit', 'profile', 'profile_posts', 'collaborators', 'people', 'find_people', 'follow', 'block', 'blocked', 'post_start', 'can_put', 'post_new', 'post_edit', 'post_remove', 'post_get', 'feed', 'find_posts', 'trending', 'like_post', 'save_post', 'repost', 'viewed', 'shared', 'collab_answer', 'collab_set', 'comments', 'comment_add', 'comment_remove', 'comment_like', 'notices', 'chat_open', 'chat_get', 'chats', 'messages', 'say', 'chat_read', 'chat_answer', 'chat_set', 'message_remove', 'report', 'mod_queue', 'mod_act', 'owner_stats'))
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
     if f.nspname = 'app' then continue; end if;
     execute format('grant execute on function %s to service_role', f.sig);
-    if f.proname in ('account_prepare', 'account_finish', 'account_recover', 'trash_list', 'trash_done') then continue; end if;
+    if f.proname in ('account_prepare', 'account_finish', 'account_recover', 'account_leaving', 'trash_list', 'trash_done') then continue; end if;
     execute format('grant execute on function %s to authenticated', f.sig);
     /* what someone can see before they have an account */
-    if f.proname in ('sign_in_name', 'handle_free', 'profile', 'profile_posts', 'collaborators', 'people', 'find_people', 'post_get', 'feed', 'find_posts', 'trending', 'viewed', 'comments') then execute format('grant execute on function %s to anon', f.sig); end if;
+    if f.proname in ('sign_in_name', 'handle_free', 'claim_check', 'profile', 'profile_posts', 'collaborators', 'people', 'find_people', 'post_get', 'feed', 'find_posts', 'trending', 'viewed', 'comments') then execute format('grant execute on function %s to anon', f.sig); end if;
   end loop;
 end $$;
 

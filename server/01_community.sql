@@ -32,6 +32,17 @@ create table app.profiles (
   created timestamptz not null default now(), seen timestamptz not null default now()
 );
 create index profiles_handle on app.profiles (handle text_pattern_ops);
+create unique index profiles_one_owner on app.profiles (role) where role = 'owner';
+
+-- ---------- the owner of CutRoom: one account, decided once ----------
+-- One row, ever. "mail" is the scramble of the owner's email and "claim" the hash of a private link that works once;
+-- both are filled in on the live database only. Once "id" is set nothing the app can call is able to change it.
+create table app.owner (
+  one boolean primary key default true check (one),
+  id uuid unique references app.profiles(id) on delete restrict,
+  mail text, claim text, claimed timestamptz
+);
+insert into app.owner default values;
 create table app.stats (
   who uuid primary key references app.profiles(id) on delete cascade,
   edits int not null default 0, posts int not null default 0, followers int not null default 0, following int not null default 0,
@@ -145,7 +156,8 @@ insert into app.awards values
   ('t_l50', 'title', 'Elite', 'Reach level 50', 'level', 50, 82),
   ('t_l75', 'title', 'Virtuoso', 'Reach level 75', 'level', 75, 83),
   ('t_l100', 'title', 'Grandmaster', 'Reach level 100', 'level', 100, 84),
-  ('t_early', 'title', 'Day one', 'Be one of the first 500 people here', 'early', 1, 90);
+  ('t_early', 'title', 'Day one', 'Be one of the first 500 people here', 'early', 1, 90),
+  ('t_owner', 'title', 'Owner', 'Own CutRoom', 'owner', 1, 0), ('b_owner', 'badge', 'Crown', 'Own CutRoom', 'owner', 1, 0); -- nobody else is even told about these
 insert into app.awards
   select f.key || t.n, 'badge', f.name || ' ' || (array['I', 'II', 'III', 'IV'])[t.n], replace(case when (f.needs)[t.n] = 1 then regexp_replace(f.how, '(videos|people)$', case when f.how like '%people' then 'person' else 'video' end) else f.how end, '#', to_char((f.needs)[t.n], 'FM999,999,999')), f.stat, (f.needs)[t.n], 200 + f.sort * 10 + t.n
   from (values
@@ -163,6 +175,23 @@ insert into app.awards
 insert into app.awards values ('b_early', 'badge', 'Rocket', 'Be one of the first 500 people here', 'early', 1, 199);
 create table app.unlocked (who uuid not null references app.profiles(id) on delete cascade, key text not null references app.awards(key) on delete cascade, at timestamptz not null default now(), primary key (who, key));
 create index unlocked_key on app.unlocked (key);
+-- whatever goes wrong anywhere else, the database itself refuses a second owner, and the owner's title or badge on anyone else
+create function app.guard_owner() returns trigger language plpgsql security definer set search_path = '' as $$
+declare o uuid := (select id from app.owner);
+begin
+  if tg_table_name = 'owner' then
+    if tg_op = 'DELETE' or (old.id is not null and new.id is distinct from old.id) then raise exception 'The owner of CutRoom is set for good.' using errcode = 'PT403'; end if;
+  elsif tg_table_name = 'unlocked' then
+    if new.key in ('t_owner', 'b_owner') and new.who is distinct from o then raise exception 'There is only one owner.' using errcode = 'PT403'; end if;
+  else
+    if (new.role = 'owner' or new.title = 't_owner' or 'b_owner' = any (new.badges)) and new.id is distinct from o then raise exception 'There is only one owner.' using errcode = 'PT403'; end if;
+    if new.id = o and (new.role <> 'owner' or new.banned_until is not null) then raise exception 'The owner stays the owner.' using errcode = 'PT403'; end if;
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end $$;
+create trigger owner_for_good before update or delete on app.owner for each row execute function app.guard_owner();
+create trigger owner_only before insert or update on app.profiles for each row execute function app.guard_owner();
+create trigger owner_only before insert or update on app.unlocked for each row execute function app.guard_owner();
 
 -- nothing in "app" can be touched directly
 do $$ declare t record; begin for t in select tablename from pg_tables where schemaname = 'app' loop execute format('alter table app.%I enable row level security', t.tablename); end loop; end $$;
@@ -170,6 +199,7 @@ do $$ declare t record; begin for t in select tablename from pg_tables where sch
 -- ---------- small helpers ----------
 create function app.fail(msg text, code text default 'PT400') returns void language plpgsql set search_path = '' as $$ begin raise exception using message = msg, errcode = code; end $$;
 create function app.apart(a uuid, b uuid) returns boolean language sql stable security definer set search_path = '' as $$ select exists (select 1 from app.blocks where (who = a and whom = b) or (who = b and whom = a)) $$;
+create function app.is_owner(u uuid) returns boolean language sql stable security definer set search_path = '' as $$ select exists (select 1 from app.owner where id = u) $$;
 create function app.is_mod(u uuid) returns boolean language sql stable security definer set search_path = '' as $$ select exists (select 1 from app.profiles where id = u and role in ('mod', 'owner')) $$;
 create function app.me() returns uuid language plpgsql stable security definer set search_path = '' as $$
 declare u uuid := auth.uid(); b timestamptz;
@@ -190,13 +220,13 @@ end $$;
 create function app.code(n int) returns text language sql volatile set search_path = '' as $$
   select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', 1 + (get_byte(b, i) % 57), 1), '') from (select extensions.gen_random_bytes(n) b) x, generate_series(0, n - 1) i $$;
 create function app.clean_handle(h text) returns text language sql immutable set search_path = '' as $$ select lower(regexp_replace(btrim(coalesce(h, '')), '^@+', '')) $$;
-create function app.handle_problem(h text) returns text language sql stable security definer set search_path = '' as $$
+create function app.handle_problem(h text, u uuid default null) returns text language sql stable security definer set search_path = '' as $$
   select case
     when char_length(h) < 3 then 'Usernames need at least 3 characters.'
     when char_length(h) > 20 then 'Usernames can have up to 20 characters.'
     when h !~ '^[a-z0-9_.]+$' then 'Use only letters, numbers, dots and underscores.'
     when h !~ '^[a-z0-9_][a-z0-9_.]*[a-z0-9_]$' or h ~ '\.\.' then 'A dot can’t be first, last or doubled.'
-    when h ~ '(cutroom|^admin|^support$|^help$|^official|^moderator|^mod$|^staff$|^owner$|^system$|^null$|^undefined$|^everyone$|^about$|^security$)' then 'That username is reserved.'
+    when not app.is_owner(u) and h ~ '(cutroom|^admin|^support$|^help$|^official|^moderator|^mod$|^staff$|^owner$|^system$|^null$|^undefined$|^everyone$|^about$|^security$)' then 'That username is reserved.'
     when h ~ coalesce(nullif(app.setting('bad_names'), ''), '^$') then 'Please pick a different username.'
     when exists (select 1 from app.profiles where handle = h) then 'That username is taken.'
     else '' end $$;
@@ -223,7 +253,7 @@ begin
   select max(level) into l from app.levels where xp <= x;
   l := greatest(l, s.level);
   if x <> s.xp or l <> s.level then update app.stats set xp = x, level = l where who = u; end if;
-  if l > s.level then perform app.tell(u, 'level', null, null, null, null, l); end if;
+  if l > s.level and not app.is_owner(u) then perform app.tell(u, 'level', null, null, null, null, l); end if; -- the owner's level is ∞ already
   s.xp := x; s.level := l; j := to_jsonb(s);
   for k in insert into app.unlocked (who, key) select u, a.key from app.awards a where (j ->> a.stat)::int >= a.need and not exists (select 1 from app.unlocked o where o.who = u and o.key = a.key) order by a.sort on conflict do nothing returning key
   loop perform app.tell(u, 'award', null, null, null, k); end loop;

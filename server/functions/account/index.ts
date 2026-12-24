@@ -66,6 +66,7 @@ async function leave(req: Request) {
   const token = req.headers.get('authorization') || '';
   const who = await call('/auth/v1/user', 'GET', undefined, { apikey: key, authorization: token });
   if (!who.ok || !who.data?.id) throw new Stop('Sign in again first.', 401);
+  await rpc('account_leaving', { p_id: who.data.id });
   const r = await call('/auth/v1/admin/users/' + who.data.id, 'DELETE', { should_soft_delete: false });
   if (!r.ok) { console.error('leave', r.status, r.data); throw new Stop(OOPS, 502); }
   await sweep().catch((e) => console.error('sweep', e.message));

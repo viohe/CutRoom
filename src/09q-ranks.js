@@ -19,17 +19,20 @@ const METALS = [['Bronze', '#e6a873', '#8a4f24', '#3a1d08'], ['Silver', '#f4f7fb
 const BADGE_SHAPES = ['M20 2.500a17.500 17.500 0 1 1 0 35 17.500 17.500 0 0 1 0-35z', 'M20 1.500l16 9.250v18.500l-16 9.250-16-9.250v-18.500z', 'M20 1.500c5 3 10.500 4 16 4 0 15-3.500 26-16 33-12.500-7-16-18-16-33 5.500 0 11-1 16-4z', 'M20 .500l5 5.300 7.200-1.300 1 7.200 6.300 3.600-3.200 6.700 3.200 6.700-6.300 3.600-1 7.200-7.200-1.300-5 5.300-5-5.300-7.200 1.300-1-7.200L.500 28.700l3.200-6.700-3.200-6.700 6.300-3.600 1-7.200 7.200 1.300z'];
 let badgeN = 0;
 function badge(key, size = 18) {
+  if (key === 'b_owner') return Crown.badge(size + 4);
   const early = key === 'b_early', fam = BADGES[early ? key : String(key).slice(0, -1)], m = early ? 2 : +String(key).slice(-1) - 1; if (!fam || !METALS[m]) return null;
   const [metal, a, z, ink] = METALS[m], id = 'bg' + badgeN++, s = h('span', { class: `badge m${m + 1}`, role: 'img', 'aria-label': `${early ? '' : metal + ' '}${fam[0]} badge`, style: `width:${size}px;height:${size}px` });
   s.innerHTML = `<svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset=".55" stop-color="${z}"/><stop offset="1" stop-color="${a}"/></linearGradient></defs><path d="${BADGE_SHAPES[early ? 1 : m]}" fill="url(#${id})" stroke="rgba(0,0,0,.35)" stroke-width=".8"/><g transform="translate(9.500 9.500) scale(.875)"><path d="${ICONS[fam[1]]}" fill="none" stroke="${ink}" stroke-width="2.500"/></g></svg>`;
   return s;
 }
-const titlePill = (key) => { const t = TITLES[key]; return t ? h('span', { class: 'pill' + (t[2] ? ' p-' + t[2] : ''), style: `--c:${t[1]}` }, h('i', null, t[0])) : null; };
+/* the class that gives someone their color */
+const tone = (c) => (c.r === 'owner' ? 'own' : `n${tierOf(c.l)}`);
+const titlePill = (key) => { if (key === 't_owner') return Crown.pill(); const t = TITLES[key]; return t ? h('span', { class: 'pill' + (t[2] ? ' p-' + t[2] : ''), style: `--c:${t[1]}` }, h('i', null, t[0])) : null; };
 const levelChip = (level) => h('span', { class: `lv n${tierOf(level)}`, 'aria-label': `Level ${level || 1}` }, String(level || 1));
 /* @username in its level's color, then level, title and badges */
-const nameTag = (c, o = {}) => h('span', { class: 'who' + (o.cls ? ' ' + o.cls : '') }, h('b', { class: `un n${tierOf(c.l)}` }, '@' + c.h), c.r ? h('span', { class: 'staff', 'aria-label': 'CutRoom team' }, icon('check')) : null, o.plain ? null : [levelChip(c.l), o.title === false ? null : titlePill(c.t), o.badges === false || !c.b ? null : h('span', { class: 'bdgs' }, c.b.map((k) => badge(k, o.size || 18)))]);
+const nameTag = (c, o = {}) => h('span', { class: 'who' + (o.cls ? ' ' + o.cls : '') }, h('b', { class: `un ${tone(c)}` }, '@' + c.h), c.r === 'mod' ? h('span', { class: 'staff', 'aria-label': 'CutRoom team' }, icon('check')) : null, o.plain ? null : [c.r === 'owner' ? Crown.level() : levelChip(c.l), o.title === false ? null : titlePill(c.t), o.badges === false || !c.b ? null : h('span', { class: 'bdgs' }, c.b.map((k) => badge(k, o.size || 18)))]);
 function face(c, size = 40, go) {
-  const el = h(go === false ? 'span' : 'button', { class: `face n${tierOf(c.l)}`, style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px`, 'aria-label': go === false ? null : '@' + c.h, onclick: go === false ? null : (e) => { e.stopPropagation(); if (go) go(); else Profile.open(c.h); } }, c.a ? h('img', { src: Net.file('pictures', c.a), alt: '', loading: 'lazy', draggable: 'false' }) : h('i', null, (c.n || c.h || '?')[0].toUpperCase()));
+  const el = h(go === false ? 'span' : 'button', { class: `face ${tone(c)}`, style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px`, 'aria-label': go === false ? null : '@' + c.h, onclick: go === false ? null : (e) => { e.stopPropagation(); if (go) go(); else Profile.open(c.h); } }, c.a ? h('img', { src: Net.file('pictures', c.a), alt: '', loading: 'lazy', draggable: 'false' }) : h('i', null, (c.n || c.h || '?')[0].toUpperCase()));
   return el;
 }
 
@@ -38,12 +41,12 @@ const Ranks = {
   /* newly reached levels and unlocked things, shown once, and never on top of someone's edit */
   celebrate(list) {
     if (list && list.length) for (const f of list) if (!this.waiting.some((x) => x.id === f.id)) this.waiting.push(f);
-    if (!this.waiting.length || this.el || !$('auth').hidden) return;
+    if (!this.waiting.length || this.el || !$('auth').hidden || Route.busy) return;
     /* not over a video, a chat or a page someone is in the middle of */
-    if (Home.open && (Home.tab === 'feed' || Pages.top || Talk.el || Sheet.el || !$('ai').hidden)) return;
+    if (Home.open && (['feed', 'inbox'].includes(Home.tab) || Pages.top || Talk.el || Sheet.el || !$('ai').hidden)) return;
     if (!Home.open) { const a = this.waiting.find((f) => f.award); if (!this.told) { this.told = true; UI.toast(a ? `Unlocked: ${a.award.name}` : 'You leveled up!'); } return; }
     this.told = false;
-    const all = this.waiting.splice(0), last = Math.max(...all.map((f) => f.id)), level = Math.max(0, ...all.filter((f) => f.kind === 'level').map((f) => f.n || 0)), won = all.filter((f) => f.award).map((f) => f.award), title = won.find((a) => a.kind === 'title');
+    const all = this.waiting.splice(0), last = Math.max(...all.map((f) => f.id)), level = Math.max(0, ...all.filter((f) => f.kind === 'level').map((f) => f.n || 0)), won = all.filter((f) => f.award).map((f) => f.award), title = Crown.on ? null : won.find((a) => a.kind === 'title'); // the owner keeps the owner's title on
     const close = () => { if (this.el) this.el.remove(); this.el = null; Net.rpc('celebrated', { upto: last }).catch(() => {}); };
     const wear = async () => { const me = Account.me; close(); const c = await ask(() => Net.rpc('wear', { title: title.key, badges: me.b || [] })); if (c) { Object.assign(me, { t: c.t || null, b: c.b || null }); Account.keep(); Home.refresh('me'); UI.toast(`“${title.name}” now shows next to your name`); } };
     const paper = h('canvas', { class: 'confetti', 'aria-hidden': 'true' });
@@ -59,15 +62,15 @@ const Ranks = {
     let n = 0; const go = () => { if (!cv.isConnected || n++ > 170) { g.clearRect(0, 0, w, hh); return; } g.clearRect(0, 0, w, hh); for (const b of bits) { b.x += b.vx; b.y += b.vy; b.vy += 0.32; b.vx *= 0.99; b.r += 0.12; g.save(); g.translate(b.x, b.y); g.rotate(b.r); g.fillStyle = b.c; g.globalAlpha = Math.max(0, 1 - n / 170); g.fillRect(-b.s / 2, -b.s / 4, b.s, b.s / 2); g.restore(); } requestAnimationFrame(go); }; go();
   },
   /* the bar on a profile */
-  bar(p) { const x = p.stats ? p.stats.xp : p.xp, done = p.next ? clamp((x - p.from) / Math.max(1, p.next - p.from), 0, 1) : 1; return h('button', { class: `lbar n${tierOf(p.l)}`, onclick: () => this.page(), 'aria-label': `Level ${p.l}. How levels work` }, h('div', null, h('b', null, `Level ${p.l}`), h('span', null, p.next ? `${(p.next - x).toLocaleString()} points to level ${p.l + 1}` : 'The highest level there is')), h('i', null, h('u', { style: `width:${done * 100}%` }))); },
+  bar(p) { if (p.r === 'owner') return h('button', { class: 'ownbar', onclick: () => this.page(), 'aria-label': 'Level infinity' }, h('div', null, h('b', null, 'Level', icon('infinity')), h('span', null, 'Nothing is above this')), h('i')); const x = p.stats ? p.stats.xp : p.xp, done = p.next ? clamp((x - p.from) / Math.max(1, p.next - p.from), 0, 1) : 1; return h('button', { class: `lbar n${tierOf(p.l)}`, onclick: () => this.page(), 'aria-label': `Level ${p.l}. How levels work` }, h('div', null, h('b', null, `Level ${p.l}`), h('span', null, p.next ? `${(p.next - x).toLocaleString()} points to level ${p.l + 1}` : 'The highest level there is')), h('i', null, h('u', { style: `width:${done * 100}%` }))); },
   page() {
     const me = Account.me, s = me.stats || {};
     Pages.push('Your level', (b) => {
       const row = (ic, label, n, each) => h('div', { class: 'arow still' }, icon(ic), h('span', null, label, h('small', { class: 'sub' }, each)), h('small', null, short(n)));
-      b.append(h('div', { class: 'lhero' }, h('div', { class: `ring n${tierOf(me.l)}` }, h('small', null, 'LEVEL'), h('b', null, String(me.l))), h('p', null, `${(s.xp || 0).toLocaleString()} points`)), this.bar(me).cloneNode(true),
+      b.append(h('div', { class: 'lhero' }, me.r === 'owner' ? h('div', { class: 'ownring' }, icon('infinity')) : h('div', { class: `ring n${tierOf(me.l)}` }, h('small', null, 'LEVEL'), h('b', null, String(me.l))), h('p', null, `${(s.xp || 0).toLocaleString()} points`)), this.bar(me).cloneNode(true),
         h('h3', { class: 'psub' }, 'How you earn points'), h('div', { class: 'agroup' }, row('cut', 'Videos you finish', s.edits, '25 points each'), row('camera', 'Videos you post', s.posts, '60 points each'), row('heart', 'Likes you get', s.likes, '5 points each'), row('talk', 'People who comment', s.talkers, '10 points for each person on a video'), row('repost', 'Reposts you get', s.reposts, '15 points each'), row('group', 'Followers', s.followers, '12 points each'), row('team', 'Videos made together', s.collabs, '40 points each'), row('eye', 'Views', s.views, '1 point for every 10'), row('flame', 'Days you open CutRoom', s.days, '10 points each')),
         note('Points never go down, even if a like is taken back.'),
-        h('h3', { class: 'psub' }, 'Username colors'), h('div', { class: 'agroup' }, TIERS.map(([from, name], i) => h('div', { class: 'arow still' + (me.l < from ? ' dim' : '') }, levelChip(from), h('span', null, h('b', { class: `un n${i + 1}` }, '@' + me.h)), h('small', null, name)))));
+        h('h3', { class: 'psub' }, 'Username colors'), h('div', { class: 'agroup' }, TIERS.map(([from, name], i) => h('div', { class: 'arow still' + (me.l < from && me.r !== 'owner' ? ' dim' : '') }, levelChip(from), h('span', null, h('b', { class: `un n${i + 1}` }, '@' + me.h)), h('small', null, name)))));
     });
   },
   /* pick the title and up to five badges */

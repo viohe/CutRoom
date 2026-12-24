@@ -43,7 +43,10 @@ const Sheet = {
     if (last.length) box.append(h('div', { class: 'agroup' }, last.map(row)));
     box.append(btn(done, () => this.close(), 'acancel'));
     this.el = h('div', { class: 'shade', role: 'dialog', 'aria-label': title || 'Menu' }, box);
-    const born = performance.now();
+    const born = performance.now(); let touched = false;
+    /* a menu opened by holding comes up under the finger: letting go must not press what happens to be there */
+    this.el.addEventListener('pointerdown', () => { touched = true; }, true);
+    this.el.addEventListener('click', (e) => { if (!touched && e.isTrusted && performance.now() - born < 900) { e.stopPropagation(); e.preventDefault(); } }, true);
     this.el.addEventListener('click', (e) => { if (e.target === this.el && performance.now() - born > 350) this.close(); });
     $('app').append(this.el);
   },

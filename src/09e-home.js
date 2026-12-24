@@ -1,7 +1,8 @@
 /* ---------- home: start something, carry on with something, or jump to a tool ---------- */
 const Home = {
   tab: 'edit', after: null, pending: null, shelf: 'projects',
-  TABS: [['edit', 'cut', 'Edit'], ['templates', 'layout', 'Templates'], ['feed', 'compass', 'Feed'], ['ai', 'spark', 'AI'], ['inbox', 'inbox', 'Inbox'], ['me', 'user', 'Me']],
+  /* the community needs the website; the copy inside Claude keeps the Library there instead */
+  get TABS() { return Site.on ? [['edit', 'cut', 'Edit'], ['templates', 'layout', 'Templates'], ['feed', 'compass', 'Feed'], ['ai', 'spark', 'AI'], ['inbox', 'inbox', 'Inbox'], ['me', 'user', 'Me']] : [['edit', 'cut', 'Edit'], ['templates', 'layout', 'Templates'], ['ai', 'spark', 'AI'], ['library', 'folder', 'Library'], ['me', 'user', 'Me']]; },
   get open() { return !$('home').hidden; },
   init() {
     $('btnHome').replaceChildren(icon('back'));
@@ -88,13 +89,13 @@ const Home = {
     return list;
   },
   /* back from a page that was on top */
-  resume() { if (this.open && this.tab === 'feed' && $('ai').hidden && $('auth').hidden) Feed.show(); },
+  resume() { if (this.open && this.tab === 'feed' && $('ai').hidden && $('auth').hidden) Feed.show(); setTimeout(() => Ranks.celebrate(), 400); },
   /* draw a tab again, if it is the one showing. quiet: only when what it shows has changed */
   refresh(tab, force, quiet) { if (this.open && this.tab === tab && (!quiet || this.mine !== this.meSig())) this.render(tab); },
   meSig() { const m = { ...Account.me }; delete m.at; delete m.unread; delete m.fresh; return JSON.stringify(m); },
   async render(tab, onlyIfNew) {
     const from = this.tab; this.tab = tab;
-    for (const [k] of this.TABS) $('tab_' + k).classList.toggle('on', k === tab || (tab === 'library' && k === 'edit'));
+    for (const [k] of this.TABS) $('tab_' + k).classList.toggle('on', k === tab || (tab === 'library' && Site.on && k === 'edit'));
     $('home').classList.toggle('feeding', tab === 'feed'); $('home').classList.toggle('mine', tab === 'me' && Net.on && Net.in);
     if (tab === 'feed') { this.sig = ''; if (from !== 'feed' || !onlyIfNew) Feed.show(); return; }
     Feed.hide();
@@ -163,9 +164,12 @@ const Home = {
     Account.count().then((n) => { if (!n) return; people.replaceChildren(...[['People signed up', n.total], ['Used it this month', n.month], ['New today', n.today]].filter((x) => x[1] !== undefined).map(([k, v]) => h('div', null, h('b', null, v.toLocaleString()), h('span', null, k)))); people.hidden = false; });
     const space = h('small', null, '');
     if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { space.textContent = e.usage > 1e9 ? (e.usage / 1e9).toFixed(1) + ' GB' : Math.round((e.usage || 0) / 1e6) + ' MB'; }).catch(() => {});
+    const word = (a.email || 'Owner').split('@')[0];
     return [
-      h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
+      Crown.on ? h('div', { class: 'owncard' }, h('div', { class: 'ownsky' }, icon('crown', true)), h('div', { class: 'ownface' }, word[0].toUpperCase()), h('div', { class: 'ownname' }, h('b', { class: 'un own' }, word), Crown.level(), Crown.pill(), Crown.badge(28)), h('small', null, a.email),
+        h('div', { class: 'ownbar' }, h('div', null, h('b', null, 'Level', icon('infinity')), h('span', null, 'Nothing is above this')), h('i'))) : h('div', { class: 'mecard' }, h('div', { class: 'avatar' }, (a.email[0] || 'C').toUpperCase()), h('div', null, h('b', null, a.email || 'Your account'), h('span', null, 'Joined ' + new Date(a.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })))),
       people,
+      h('a', { class: 'arow webrow', href: 'https://viohe.github.io/CutRoom/', target: '_blank', rel: 'noopener' }, icon('compass'), h('span', null, 'CutRoom on the web', h('small', { class: 'sub' }, 'Profiles, posting, followers and messages')), icon('right')),
       h('div', { class: 'agroup' }, row('learn', 'Learn CutRoom', () => Learn.all()), row('spark', 'Ask AI for help', () => Help.open()), row('audio', 'No sound?', () => Modals.open('No sound?', (b) => b.append(Modals.soundTest()))), row('help', 'Report a problem', () => Modals.open('Report a problem', (b) => b.append(note('Copies what happened on this phone, so you can send it to be fixed.'), Modals.problemReport()))),
         h('div', { class: 'arow still' }, icon('folder'), h('span', null, 'Space used on this phone'), space)),
       h('div', { class: 'agroup' }, row('out', 'Log out', () => Account.logout()),

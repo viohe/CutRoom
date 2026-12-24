@@ -31,7 +31,7 @@ const Inbox = {
     let l; try { l = await Net.rpc('chats', { ask: asks }); } catch (e) { return body.replaceChildren(retry(e.message, () => this.list(body, asks))); }
     if (!asks && this.tab !== 'dm') return;
     const row = (c) => {
-      const m = c.last || {}, says = m.gone ? 'Message removed' : m.body || (m.post ? 'Sent a video' : ''), el = h('button', { class: 'prow chat' + (c.n ? ' new' : ''), onclick: () => this.open(c.id, c.with) }, face(c.with, 52, false), h('div', null, nameTag(c.with, { badges: false }), h('small', null, (m.mine ? 'You: ' : '') + says)), h('span', { class: 'cside' }, h('small', null, ago(c.at)), c.muted ? icon('eyeoff') : c.n ? h('b', { class: 'cnt' }, String(c.n)) : null));
+      const m = c.last || {}, says = m.gone ? 'Message removed' : m.body || (m.post ? 'Sent a video' : ''), el = h('button', { class: 'prow cchat' + (c.n ? ' new' : ''), onclick: () => this.open(c.id, c.with) }, face(c.with, 52, false), h('div', null, nameTag(c.with, { badges: false }), h('small', null, (m.mine ? 'You: ' : '') + says)), h('span', { class: 'cside' }, h('small', null, ago(c.at)), c.muted ? icon('eyeoff') : c.n ? h('b', { class: 'cnt' }, String(c.n)) : null));
       onHold(el, () => Sheet.open({ title: '@' + c.with.h, rows: [{ icon: 'user', label: 'View profile', fn: () => Profile.open(c.with.h) }, { icon: 'eyeoff', label: c.muted ? 'Turn alerts back on' : 'Mute', fn: async () => { await ask(() => Net.rpc('chat_set', { chat: c.id, what: 'mute', yes: !c.muted })); this.list(body, asks); } }, { icon: 'trash', label: 'Delete chat', danger: true, fn: async () => { await ask(() => Net.rpc('chat_set', { chat: c.id, what: 'clear', yes: true })); el.remove(); this.check(); } }] }));
       return el;
     };
