@@ -14,7 +14,7 @@ async function newest(box, key) {
 }
 self.addEventListener('fetch', (e) => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== 'GET' || u.pathname.endsWith('version.json')) return;
+  if (r.method !== 'GET' || u.pathname.endsWith('version.json') || u.pathname.includes('/battle/')) return; // the clips of a battle are kept with the project, not here
   const font = /fonts\.(googleapis|gstatic)\.com$/.test(u.hostname), box = caches.open(CACHE);
   if (u.origin !== location.origin && !font) return;
   if (r.mode === 'navigate') {
