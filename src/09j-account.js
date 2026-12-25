@@ -16,20 +16,35 @@ const Site = {
   installed: () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches,
   /* pages opened inside other apps can't be put on the Home Screen */
   inside: () => (/Instagram|FBAN|FBAV|TikTok|musical_ly|Snapchat|Twitter|Line\//i.test(navigator.userAgent) || (IS_IOS && !/Safari\//.test(navigator.userAgent))),
-  /* a newer version is put on the same address; it is offered on the home screen, never forced mid-edit */
+  /* A newer version is put on the same address. The app opens at once from the copy on this phone (see site/sw.js)
+     and swaps to the new one by itself while nothing has been touched yet. Later it is offered on the home
+     screen, never forced mid-edit. */
+  touched: false,
   watch() {
     if (!this.on) return;
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    addEventListener('pointerdown', () => { this.touched = true; }, { capture: true, once: true });
+    if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.fresh) this.newer(e.data.fresh); }); }
     const look = async () => {
-      try {
-        const v = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json();
-        if (v.build && v.build !== window.CR_SITE.build) $('update').hidden = false;
-      } catch (e) { /* offline */ }
+      try { const v = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); this.newer(v.build); } catch (e) { /* offline */ }
     };
-    $('update').onclick = async () => { UI.busy('Updating CutRoom'); await Saver.now(); location.reload(); };
+    $('update').onclick = () => { UI.busy('Updating CutRoom'); this.renew(); };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
     setInterval(look, 30 * 60 * 1000);
-    setTimeout(look, 4000);
+    setTimeout(look, 2500);
+  },
+  newer(build) {
+    if (!build || build === window.CR_SITE.build) return;
+    $('update').hidden = false; let once = false;
+    /* still on the way in, with nothing typed, or not touched at all: switch without asking, once for each version */
+    const waiting = !$('auth').hidden && ![...$('auth').querySelectorAll('input')].some((x) => x.value && x.type !== 'email' && x.id !== 'authLogin');
+    try { once = sessionStorage.getItem('cr.fresh') !== build; if (once && (waiting || !this.touched) && !Pages.top) sessionStorage.setItem('cr.fresh', build); else once = false; } catch (e) { once = false; }
+    if (once && !Exporter.running) this.renew();
+  },
+  /* put the newest page where the app opens from, then open it */
+  async renew() {
+    await Saver.now();
+    try { const key = location.origin + location.pathname, r = await withTimeout(fetch(key, { cache: 'reload' }), 20000, 'the update'); if (r.ok && window.caches) await (await caches.open('cutroom-shell')).put(key, r); } catch (e) { /* the old copy still works */ }
+    location.reload();
   }
 };
 
@@ -61,7 +76,7 @@ const Account = {
     if (!Net.on || !Net.in) return null;
     try {
       const m = await Net.rpc('me', { off: -new Date().getTimezoneOffset() }); if (!Net.in) return null;
-      this.take(m); this.sendEdits(); Net.live.open(); if (Home.open && Home.tab === 'me' && !Pages.top) Home.refresh('me', false, true); Ranks.celebrate(m.fresh); return m;
+      this.take(m); this.sendEdits(); Net.live.open(); if (Home.open && Home.tab === 'me' && !Pages.top) Home.refresh('me', false, true); if (!this.welcome()) Ranks.celebrate(m.fresh); return m;
     } catch (e) { if (e.status === 403) { UI.toast(e.message); this.logout(); } return null; }
   },
   soon() { clearTimeout(this.t); this.t = setTimeout(() => this.refresh(), 1200); },
@@ -195,7 +210,7 @@ const Account = {
   watchName(input, out, mine = () => '') {
     let t = 0, turn = 0;
     input.addEventListener('input', () => {
-      const at = input.selectionStart, clean = input.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''); if (clean !== input.value) { input.value = clean; try { input.setSelectionRange(at, at); } catch (e) { /* fine */ } }
+      const at = input.selectionStart, clean = input.value.toLowerCase().replace(/[^a-z0-9]/g, ''); if (clean !== input.value) { input.value = clean; try { input.setSelectionRange(at, at); } catch (e) { /* fine */ } }
       clearTimeout(t); const k = ++turn; out.className = ''; out.textContent = ''; if (!clean || clean === mine()) return;
       t = setTimeout(async () => { try { const r = await Net.rpc('handle_free', { handle: clean }); if (k !== turn) return; out.className = r.why ? 'bad' : 'good'; out.textContent = r.why || `@${r.handle} is free`; } catch (e) { /* checked again on the way in */ } }, 320);
     });
@@ -226,14 +241,14 @@ const Account = {
     const user = h('input', { type: 'text', id: 'authUser', name: 'username', placeholder: 'yourname', autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: 20, enterkeyhint: 'next', 'aria-label': 'Username' }), out = h('small', null, ''), pass = this.secret('Password', 'new-password'); this.watchName(user, out);
     const form = this.form([h('label', { for: 'authUser' }, 'Pick a username'), h('div', { class: 'at' }, '@', user), out, h('label', null, 'Make a password'), pass.el, h('small', null, 'At least 8 characters')], 'Create account', async () => {
       const handle = user.value.trim(), password = pass.input.value;
-      if (handle.length < 3) throw new Error('Pick a username with at least 3 characters.'); if (password.length < 8) throw new Error('Your password needs at least 8 characters.');
+      if (!handle) throw new Error('Pick a username.'); if (password.length < 8) throw new Error('Your password needs at least 8 characters.');
       let r; try { r = await Net.account('join', { email, handle, password }); }
       catch (e) { if (e.status === 409 && /email/.test(e.message)) { /* the same person coming back may just have used the wrong door */ try { await Net.signIn(email, password); return this.inside(email); } catch (x) { e.act = h('button', { type: 'button', class: 'link', onclick: () => this.login(email) }, 'Log in'); } } throw e; }
       await Net.signIn('', password, r.address); this.inside(email, true);
     });
     this.door(old ? 'One more step' : 'Create your account', old ? 'Accounts now have a username and password, so you can post, follow people and get messages.' : null, h('button', { type: 'button', class: 'usemail', onclick: () => this.first(email) }, icon('mail'), h('span', null, email), h('small', null, 'Change')), form,
       h('p', { class: 'note small' }, 'By creating an account you say you’re 13 or older and agree to the ', h('button', { type: 'button', class: 'link', onclick: () => Settings.rules() }, 'community rules'), '.'), old ? h('p', { class: 'aswap' }, 'Already have a username? ', h('button', { type: 'button', class: 'link', onclick: () => this.login(email) }, 'Log in')) : null, old ? btn('Not now', () => this.later(), 'ghost') : null);
-    if (!old) setTimeout(() => user.focus(), 60);
+    if (!old) setTimeout(() => { if (!form.contains(document.activeElement)) user.focus(); }, 60);
   },
   login(value) {
     const user = h('input', { type: 'text', id: 'authLogin', name: 'username', placeholder: 'Email or @username', autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'next', 'aria-label': 'Email or username', value: value || (this.me && (this.me.h || this.me.email)) || '' }), pass = this.secret('Password', 'current-password');
@@ -250,13 +265,14 @@ const Account = {
     this.me = { email: email || (this.me && this.me.email) || '' };
     const m = await Net.rpc('me', { off: -new Date().getTimezoneOffset() }); this.take(m); this.peek = false; if (document.activeElement) document.activeElement.blur(); this.enter(); Net.live.open(); Feed.reset(); this.sendEdits();
     if (this.claim && await this.own()) return;
-    if (fresh) UI.toast(`Welcome, @${m.h}`); Ranks.celebrate(m.fresh);
+    if (fresh) UI.toast(`Welcome, @${m.h}`); if (!this.welcome()) Ranks.celebrate(m.fresh);
   },
   /* The owner of CutRoom opens a private link once (#own/…). The server checks the link, the email and that
      nobody is the owner yet; this only passes the link on. */
   async own() {
     if (!this.claim || !Net.in) return false;
-    try { const m = await Net.rpc('claim_owner', { key: this.claim }); this.claim = null; Route.owner(''); this.take(m); if (Home.open) Home.render(Home.tab); Crown.hail(() => Ranks.celebrate()); return true; }
+    if (Crown.on) { this.claim = null; Route.owner(''); return this.welcome(); }
+    try { const m = await Net.rpc('claim_owner', { key: this.claim }); this.claim = null; Route.owner(''); this.take(m); if (Home.open) Home.render(Home.tab); return this.welcome(); }
     catch (e) { UI.toast(e.message); if (e.status === 410) { this.claim = null; Route.owner(''); } return false; }
   },
   enter() { const box = $('auth'); box.hidden = true; box.replaceChildren(); if (Home.open) Home.render(Home.tab); this.crown(); },
@@ -272,6 +288,8 @@ const Account = {
     const best = known.map((k) => [far(host, k), k]).sort((a, b) => a[0] - b[0])[0];
     return best[0] <= 2 && host.length >= 6 ? name + '@' + best[1] : '';
   },
+  /* the owner's welcome, once on each phone */
+  welcome() { try { if (!Crown.on || !Home.open || localStorage.getItem('cr.hailed')) return false; localStorage.setItem('cr.hailed', '1'); } catch (e) { return false; } Crown.hail(() => Ranks.celebrate()); return true; },
   async forget() {
     this.me = null; Crown.on = false; Crown.chip();
     try { localStorage.removeItem('cr.account'); } catch (e) { /* optional */ }
@@ -308,7 +326,7 @@ const Route = {
       sessionStorage.setItem('cr.own', m[1]); history.replaceState(null, '', location.pathname + location.search); return m[1];
     } catch (e) { return null; }
   },
-  read() { const m = location.hash.match(/^#([vu])\/([\w.]{3,40})$/); return m ? { kind: m[1], id: m[2] } : null; },
+  read() { const m = location.hash.match(/^#([vu])\/(\w{1,40})$/); return m ? { kind: m[1], id: m[2] } : null; },
   busy: false,
   async go() { const r = this.read(); if (!r) return false; this.busy = true; try { return await this.to(r); } finally { this.busy = false; } },
   async to(r) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* fine */ } if (!Home.open) Home.show('edit'); if (r.kind === 'v') return !!await Viewer.byCode(r.id); Profile.open(r.id); return true; },

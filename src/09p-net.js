@@ -102,7 +102,7 @@ const Net = {
       };
       ws.onmessage = (m) => {
         let d; try { d = JSON.parse(m.data); } catch (e) { return; }
-        if (d.event === 'phx_reply' && d.ref === joined) { this.ok = d.payload && d.payload.status === 'ok'; if (this.ok) this.tries = 0; else Loader.note('live: ' + JSON.stringify(d.payload).slice(0, 120)); }
+        if (d.event === 'phx_reply' && d.ref === joined) { this.ok = d.payload && d.payload.status === 'ok'; if (this.ok) this.tries = 0; else { Loader.note('live: ' + JSON.stringify(d.payload).slice(0, 120)); ws.close(); } }
         else if (d.event === 'broadcast' && d.payload) Inbox.heard(d.payload.event, d.payload.payload || {});
         else if (d.event === 'phx_close' || d.event === 'phx_error') ws.close();
       };
@@ -124,10 +124,10 @@ const count = (n, one, many) => `${short(n)} ${n === 1 ? one : many || one + 's'
 /* words with #tags and @names that can be tapped */
 function rich(text) {
   const out = []; let last = 0;
-  for (const m of String(text || '').matchAll(/(^|[^\p{L}\p{N}_])([#@])([\p{L}\p{N}_.]{2,30})/gu)) {
-    const at = m.index + m[1].length, word = m[3].replace(/\.+$/, ''); if (m[2] === '#' && word.includes('.')) continue;
+  for (const m of String(text || '').matchAll(/(^|[^\p{L}\p{N}_])(?:(#)([\p{L}\p{N}_]{2,30})|(@)([A-Za-z0-9]{1,20})(?![A-Za-z0-9]))/gu)) {
+    const at = m.index + m[1].length, word = m[3] || m[5], tag = !!m[2];
     out.push(text.slice(last, at)); last = at + 1 + word.length;
-    out.push(h('button', { class: 'word', onclick: (e) => { e.stopPropagation(); if (m[2] === '#') Finder.open('#' + word); else Profile.open(word); } }, m[2] + word));
+    out.push(h('button', { class: 'word', onclick: (e) => { e.stopPropagation(); if (tag) Finder.open('#' + word); else Profile.open(word); } }, (tag ? '#' : '@') + word));
   }
   out.push(String(text || '').slice(last)); return out;
 }
