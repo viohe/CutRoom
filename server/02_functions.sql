@@ -30,7 +30,7 @@ begin
   perform 1 from app.owner for update;
   if not app.claim_ok(p_key) then perform app.fail('This link has already been used.', 'PT410'); end if;
   if (select email from auth.users where id = u) is distinct from (select mail from app.owner) then perform app.fail('This link only works with the email you signed up with first.', 'PT403'); end if;
-  update app.owner set id = u, claim = null, claimed = now();
+  update app.owner set id = u, claim = null, claimed = now() where one; -- Supabase refuses an update without a where
   -- ∞ is above every level, so what a level unlocks is theirs too
   insert into app.unlocked (who, key) select u, key from app.awards where stat in ('owner', 'level') on conflict do nothing;
   update app.notices set shown = true where who = u and kind in ('level', 'award'); -- one celebration is enough
@@ -75,11 +75,12 @@ create function app.unread(u uuid) returns jsonb language sql stable security de
     'dm', (select count(*) from app.members m join app.chats c on c.id = m.chat where m.who = u and not m.ask and not m.muted and c.last > greatest(m.read, m.cleared) and exists (select 1 from app.messages x where x.chat = c.id and x.id > greatest(m.read, m.cleared) and x.who <> u)),
     'ask', (select count(*) from app.members m join app.chats c on c.id = m.chat join app.members o on o.chat = c.id and o.who <> u where m.who = u and m.ask and c.last > m.cleared and not app.apart(u, o.who)),
     'news', (select count(*) from app.notices where who = u and not seen)) $$;
-create function public.me(p_off int default 0) returns jsonb language plpgsql security definer set search_path = '' as $$
+-- p_off: minutes from UTC on their phone. Without it nothing counts toward days in a row.
+create function public.me(p_off int default null) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare u uuid := app.me(); d date := (now() at time zone 'utc' + make_interval(mins => greatest(-840, least(840, coalesce(p_off, 0)))))::date; r jsonb;
 begin
   update app.profiles set seen = now() where id = u and seen < now() - interval '5 minutes';
-  perform app.active(u, d);
+  if p_off is not null then perform app.active(u, d); end if;
   select app.card(u) || jsonb_build_object('bio', p.bio, 'link', p.link, 'banner', p.banner, 'dm', p.dm, 'plan', p.plan, 'joined', p.created, 'renamed', p.renamed, 'stats', to_jsonb(s) - 'who' - 'last_day',
       'from', (select xp from app.levels where level = s.level), 'next', (select xp from app.levels where level = s.level + 1), 'unread', app.unread(u), 'may_post', app.setting('posting') = 'open' or p.plan <> 'free' or p.role <> 'user',
       'recovery', exists (select 1 from app.recovery where who = u),
@@ -271,7 +272,7 @@ begin
 end $$;
 create function app.mentions(t text, a uuid, p bigint, c bigint) returns void language plpgsql security definer set search_path = '' as $$
 declare x uuid;
-begin for x in select id from app.profiles where handle in (select lower(m[1]) from regexp_matches(coalesce(t, ''), '(?:^|[^A-Za-z0-9_])@([A-Za-z0-9_.]{3,20})', 'g') m limit 10) loop perform app.tell(x, 'mention', a, p, c); end loop; end $$;
+begin for x in select id from app.profiles where handle in (select lower(m[1]) from regexp_matches(coalesce(t, ''), '(?:^|[^A-Za-z0-9_])@([A-Za-z0-9]{1,20})(?![A-Za-z0-9])', 'g') m limit 10) loop perform app.tell(x, 'mention', a, p, c); end loop; end $$;
 create function public.post_edit(p_id bigint, p jsonb) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare u uuid := app.me(); r app.posts;
 begin

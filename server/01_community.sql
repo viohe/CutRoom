@@ -19,7 +19,7 @@ create function app.setting(k text) returns text language sql stable set search_
 -- ---------- people ----------
 create table app.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
-  handle text not null unique check (handle ~ '^[a-z0-9_][a-z0-9_.]{1,18}[a-z0-9_]$'),
+  handle text not null unique check (handle ~ '^[a-z0-9]{1,20}$'),
   name text not null default '' check (char_length(name) <= 40),
   bio text not null default '' check (char_length(bio) <= 240),
   link text not null default '' check (char_length(link) <= 160),
@@ -226,10 +226,9 @@ create function app.code(n int) returns text language sql volatile set search_pa
 create function app.clean_handle(h text) returns text language sql immutable set search_path = '' as $$ select lower(regexp_replace(btrim(coalesce(h, '')), '^@+', '')) $$;
 create function app.handle_problem(h text, u uuid default null) returns text language sql stable security definer set search_path = '' as $$
   select case
-    when char_length(h) < 3 then 'Usernames need at least 3 characters.'
+    when h = '' then 'Pick a username.'
     when char_length(h) > 20 then 'Usernames can have up to 20 characters.'
-    when h !~ '^[a-z0-9_.]+$' then 'Use only letters, numbers, dots and underscores.'
-    when h !~ '^[a-z0-9_][a-z0-9_.]*[a-z0-9_]$' or h ~ '\.\.' then 'A dot can’t be first, last or doubled.'
+    when h !~ '^[a-z0-9]+$' then 'Use only letters and numbers.'
     when not app.is_owner(u) and h ~ '(cutroom|^admin|^support$|^help$|^official|^moderator|^mod$|^staff$|^owner$|^system$|^null$|^undefined$|^everyone$|^about$|^security$)' then 'That username is reserved.'
     when h ~ coalesce(nullif(app.setting('bad_names'), ''), '^$') then 'Please pick a different username.'
     when exists (select 1 from app.profiles where handle = h) then 'That username is taken.'
