@@ -14,7 +14,7 @@ async function newest(box, key) {
 }
 self.addEventListener('fetch', (e) => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== 'GET' || u.search.startsWith('?v=') /* the app puts a new version away by itself */ || u.pathname.endsWith('version.json') || u.pathname.includes('/battle/') || u.pathname.includes('/speed/') || u.pathname.includes('/silk/') || u.pathname.includes('/voice/')) return; // the clips of a battle are kept with the project, not here
+  if (r.method !== 'GET' || u.search.startsWith('?v=') /* the app puts a new version away by itself */ || u.pathname.endsWith('version.json') || u.pathname.includes('/battle/') || u.pathname.includes('/speed/') || u.pathname.includes('/silk/') || u.pathname.includes('/voice/') || /\/(music|sounds)\/.+\.(m4a|flac)$/.test(u.pathname)) return; // the clips of a battle and the songs are kept with the project, not here
   const font = /fonts\.(googleapis|gstatic)\.com$/.test(u.hostname), box = caches.open(CACHE);
   if (u.origin !== location.origin && !font) return;
   if (r.mode === 'navigate') {
